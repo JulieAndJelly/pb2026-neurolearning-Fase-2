@@ -1,0 +1,44 @@
+﻿================================================================================
+NEUROLEARN - BACKLOG DE ACTIVIDADES Y SEGUIMIENTO (FASE 2)
+REGISTRO CRONOLÓGICO Y CONTROL DE HITOS TÉCNICOS
+================================================================================
+Proyecto: NeuroLearn - Plugin Moodle (mod_neurolearn) + FastAPI ML Service
+Fecha de Inicio: 2026-11-15
+Estado Global: COMPLETADO CON ÉXITO (FASE 2 V3)
+
+--------------------------------------------------------------------------------
+ESTRUCTURA DE SEGUIMIENTO POR ETAPAS (PLANIFICACIÓN FASE 2 V1)
+--------------------------------------------------------------------------------
+[ETAPA 0] INFRAESTRUCTURA DOCKER MULTI-CONTENEDOR (MOODLE + FASTAPI + POSTGRES) -> [COMPLETADA]
+[ETAPA 1] ESQUELETO DEL PLUGIN MOODLE (mod_neurolearn) Y TABLAS NATIVAS XMLDB   -> [COMPLETADA]
+[ETAPA 2] COLECTOR AMD CLIENTE (amd/src/event_tracker.js) CON FILTRO ROL ALUMNO -> [COMPLETADA]
+[ETAPA 3] HANDSHAKE CRIPTOGRÁFICO HMAC/JWT & INTEGRACIÓN BACKEND FASTAPI ML      -> [COMPLETADA]
+[ETAPA 4] MOTOR DE INTERVENCIÓN ACTIVA (ACTIVE RECALL) & GRADEBOOK MOODLE        -> [COMPLETADA]
+[ETAPA 5] DASHBOARD DOCENTE (report.php), VALIDACIÓN PI-01 A PI-04 Y GUÍAS        -> [COMPLETADA]
+--------------------------------------------------------------------------------
+
+REGISTRO DE ACTIVIDADES EJECUTADAS:
+--------------------------------------------------------------------------------
+[2026-11-15 13:00] ACT-001: Análisis inicial de requerimientos, documentos de arquitectura, directrices y modelo MVP.
+[2026-11-15 13:35] ACT-002: Verificación de entorno de host (Windows win32, Python 3.11.0, Docker Engine 29.8.2).
+[2026-11-15 13:41] ACT-003: Activación y arranque del motor Docker Desktop (backend daemon) operativo en WSL2.
+[2026-11-15 13:45] ACT-004: Creación de archivos de auditoría obligatorios: backlog_fase_2.txt y errors_fixes_found_f2.txt.
+[2026-11-15 13:50] ACT-005: [ETAPA 0] Generación de .env y docker-compose.yml con 4 servicios (moodle_db, moodle_app, neurolearn_db, neurolearn_api), redes internas y healthchecks.
+[2026-11-15 14:05] ACT-006: [ETAPA 1 & ETAPA 2] Construcción completa del plugin mod_neurolearn (version.php, lib.php, mod_form.php, view.php, report.php, settings.php, install.xml, access.php, api_client.php, lang en/es, y módulos AMD event_tracker.js, active_recall_modal.js, dashboard_widget.js) con discriminación estricta de rol estudiante.
+[2026-11-15 14:40] ACT-007: Diagnóstico del bucle de reinicio en moodle_app. Identificación de incompatibilidad crítica de versión de base de datos: Moodle 5.3.1 (Build 20261112) exige estrictamente PostgreSQL 17+, fallando al conectarse a Postgres 15 ('version 17 is required and you are running 15.20').
+[2026-11-15 14:50] ACT-008: Creación del documento 'arquitectura_y_estructura_fase_2_v3.txt' documentando la migración a PostgreSQL 17, el desdoblamiento de red dual (Server cURL vs Browser fetch) y la exportación ZIP desacoplada.
+[2026-11-15 14:52] ACT-009: Actualización de 'api_client.php' en el plugin para implementar 'get_server_api_url()', permitiendo que PHP dentro del contenedor Docker se comunique vía cURL con 'http://neurolearn_api:8000' en la red bridge privada, mientras los navegadores externos usan 'http://localhost:8000'.
+[2026-11-15 14:53] ACT-010: Actualización de cadenas de idioma en inglés y español ('setting_internal_api_url') y reempaquetado del archivo ZIP portable 'moodle-plugin/mod_neurolearn.zip' mediante 'package_plugin.py'.
+[2026-11-15 14:54] ACT-011: Actualización de 'docker-compose.yml' incorporando 'postgres:17-alpine' en 'moodle_db', variables 'MOODLE_HOST=localhost:8080' y 'NEUROLEARN_API_INTERNAL_URL=http://neurolearn_api:8000'.
+[2026-11-15 14:57] ACT-012: Identificación y resolución de conflicto de montaje de volúmenes en Moodle 5.x: el script de arranque 'restore_persisted_app' ejecuta 'rm -rf /opt/bitnami/moodle' para reemplazarlo por un symlink hacia '/bitnami/moodle'; un montaje directo en '/opt/bitnami/moodle/public/mod/neurolearn' causaba error 'EBUSY (Device or resource busy)'. Se ajustó el volumen a '/bitnami/moodle/public/mod/neurolearn'.
+[2026-11-15 15:02] ACT-013: Inicialización limpia y completa de Moodle 5.3.1 sobre PostgreSQL 17. Servidor Apache y cron en ejecución. Verificación de respuesta HTTP 200 en 'http://localhost:8080'.
+[2026-11-15 15:03] ACT-014: Verificación de reconocimiento oficial del plugin 'mod_neurolearn' mediante 'core_plugin_manager' de Moodle CLI: versión de disco 2026111500, estado 'uptodate' y tablas XMLDB 'mdl_neurolearn' y 'mdl_neurolearn_grades' creadas.
+[2026-11-15 15:05] ACT-015: Verificación de comunicación bidireccional PHP Moodle <-> FastAPI: ejecución de handshake criptográfico HMAC-SHA256 desde Moodle CLI retornando token JWT de sesión y comprobación de endpoint de analítica de actividad.
+[2026-11-15 15:06] ACT-016: Creación de datos demostrativos en Moodle: Curso 'NEURO101' (Neurobiología del Aprendizaje), Docente 'docente1' (Carlos Mendoza, editingteacher), Estudiante 'estudiante1' (Ana Jaramillo, student), e instancia activa de 'mod_neurolearn' con contenido sobre Potenciación a Largo Plazo y Active Recall.
+[2026-11-15 15:07] ACT-017: Prueba de discriminación estricta de roles: comprobación de que 'docente1' tiene 'betracked' en FALSE (entorno docente, tracker inactivo para no sesgar el modelo ML), mientras que 'estudiante1' tiene 'betracked' en TRUE (tracker activo y emisión de token JWT).
+[2026-11-15 15:07] ACT-018: Prueba de integración con el Libro de Calificaciones (Gradebook): ejecución de 'neurolearn_save_student_grade()', validando que la nota se asiente tanto en la tabla analítica 'mdl_neurolearn_grades' como en la tabla central de calificaciones de Moodle 'mdl_grade_grades'.
+[2026-11-15 15:08] ACT-019: Ejecución completa y exitosa de la suite de pruebas de integración automatizadas ('test_fase_2_integration.py') cubriendo los protocolos PI-01 a PI-04 con todas las aserciones cumplidas y latencias en rango óptimo.
+[2026-11-15 15:09] ACT-020: Consolidación de documentación final: actualización de 'errors_fixes_found_f2.txt', 'optimizaciones_fase_2.txt' y 'guia_uso_plugin.txt'.
+================================================================================
+FIN DE BACKLOG_FASE_2.TXT
+================================================================================

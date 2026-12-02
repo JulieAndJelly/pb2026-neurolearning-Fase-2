@@ -1,0 +1,616 @@
+================================================================================
+DOCUMENTACION DE ERRORES ENCONTRADOS - NEUROLEARNING
+Plugin mod_neurolearn (Moodle) + API FastAPI
+Proyecto: NeuroLearn - PoliByte Innovation Challenge 2026
+Fecha de la revision: 2026-12-01
+================================================================================
+
+INTRODUCCION
+--------------------------------------------------------------------------------
+Este documento registra, en orden, todos los errores que aparecieron desde la
+instalacion del plugin hasta la prueba de su uso real con estudiantes. La idea es
+que cualquier integrante del equipo (o el jurado) pueda entender que se probo,
+que fallo, por que fallo y como se corrige.
+
+La revision NO se hizo solo leyendo el codigo: se instalo el plugin, se crearon
+actividades desde el formulario web, se entro como estudiante, se ejecuto un
+backup real del curso, se intento borrar la actividad y se consultaron las tablas
+de la base de datos de Moodle. Cada error de este documento tiene una prueba
+concreta detras.
+
+Regla que se siguio: ningun error se anota sin evidencia (comando o consulta SQL
+con su salida). Asi la persona que corrige puede reproducir la falla antes de
+tocar el codigo y comprobar la solucion despues.
+
+Entorno utilizado:
+  - Moodle 5.3.1 (contenedor neurolearn-moodle_app-1, http://localhost:8090)
+  - PostgreSQL 17 (contenedor neurolearn-moodle_db-1)
+  - API FastAPI (contenedor neurolearn-neurolearn_api-1, http://localhost:8010)
+  - PostgreSQL 15 para la base analitica (contenedor neurolearn-neurolearn_db-1)
+  - Curso de prueba NEURO-TEST (course id = 2)
+
+
+COMO SE HIZO LA PRUEBA (PASO A PASO GENERAL)
+--------------------------------------------------------------------------------
+1. Se levanto el stack completo con Docker y se verifico que los 4 servicios
+   estuvieran "healthy".
+2. Se reviso que el plugin estuviera instalado y que existiera una actividad de
+   prueba en el curso.
+3. Se valido el archivo mod_neurolearn.zip con el mismo instalador que usa
+   Moodle (tool_installaddon), no solo abriendo el ZIP.
+4. Se creo una actividad nueva enviando el formulario web completo (POST real),
+   no solo abriendo la pantalla.
+5. Se entro como estudiante y como profesor para probar view.php y report.php.
+6. Se ejecuto un backup real del curso con backup_controller.
+7. Se intento borrar la actividad con la papelera de reciclaje activa.
+8. Se consultaron las tablas de notas, eventos, observers y privacidad.
+9. Al final se revirtieron los datos de prueba (se borraron las actividades
+   creadas y se restauro el modo depuracion).
+
+
+================================================================================
+ERRORES ENCONTRADOS
+================================================================================
+
+
+1) LA SUBIDA DEL PLUGIN POR ZIP FALLABA (7 INTENTOS)
+--------------------------------------------------------------------------------
+Que paso:
+   Al entrar a "Administracion del sitio > Plugins > Instalar plugin desde ZIP" y
+   subir el archivo, Moodle no completaba la instalacion. Se hicieron 7 intentos
+   entre las 04:28 y las 04:32 y todos terminaron en error.
+
+Como se detecto (paso a paso):
+   a) Se reviso la carpeta temporal de Moodle donde quedan guardados los intentos:
+      moodledata/temp/tool_installaddon/<codigo>/plugin.zip
+   b) Se encontraron 7 carpetas con su plugin.zip dentro.
+   c) Al abrirlos, Moodle mostraba el error:
+         core_plugin/corrupted_archive_structure
+      (y en pantalla se veia como [[corrupted_archive_structure]], porque ese
+      texto no esta traducido en Moodle 5.3.1).
+   d) Con el codigo real de Moodle se reprodujo el mismo resultado:
+         detect_plugin_component()  -> false
+         unzip_plugin_file()        -> excepcion corrupted_archive_structure
+
+Por que ocurre:
+   El problema no era el contenido del plugin ni el usuario. Era el archivo ZIP:
+   los archivos dentro del paquete no tenian permiso de lectura (modo 000). Al
+   descomprimirse en Linux, el usuario que ejecuta Moodle (daemon) no puede leer
+   version.php y la instalacion se cancela.
+
+Como se corrige:
+   - Generar el ZIP con permisos correctos (ver error 2).
+   - Verificar antes de subir que los archivos sean legibles.
+
+Como saber que quedo bien:
+   - El ZIP pasa el validador oficial de Moodle con resultado VALIDO.
+   - La pantalla de instalacion muestra el nombre del plugin y su componente.
+
+
+2) EL ZIP SE GENERO EN WINDOWS Y NO GUARDA PERMISOS POSIX
+--------------------------------------------------------------------------------
+Que paso:
+   Este es el motivo real del error 1. El ZIP se armo en Windows y, al
+   descomprimirse en el servidor Linux, todos los archivos quedaban sin permisos
+   de lectura. Por eso Moodle "no podia leer" el plugin.
+
+Como se detecto (paso a paso):
+   a) Se copiaron los ZIP que quedaron en moodledata y se revisaron sus permisos
+      internos con Python:
+         import zipfile
+         z = zipfile.ZipFile("plugin.zip")
+         print(sorted({oct((i.external_attr >> 16) & 0o777) for i in z.infolist()}))
+   b) Resultado de los dos paquetes analizados:
+         ZIP A (196 entradas): modos = ['0o0']    -> sin permiso de lectura
+         ZIP B (186 entradas): modos = ['0o666']  -> correcto
+   c) Se creo un ZIP de prueba con Compress-Archive de Windows y se confirmo que
+      todos los archivos salian con modo 0o0.
+
+Por que ocurre:
+   Compress-Archive (y los scripts que usan zipfile.writestr sin external_attr)
+   no guardan los permisos POSIX. En Windows no se nota porque Windows no usa
+   esos permisos, pero Linux si los interpreta y deja los archivos como 000.
+
+Como se corrige:
+   - Generar el ZIP en WSL/Linux con:  zip -r mod_neurolearn.zip neurolearn
+   - O usar 7-Zip.
+   - O usar el script del proyecto:  python docs/generar_zip_plugin.py
+     (genera permisos 0644 y se autovalida).
+   - Verificar antes de subir:
+         zipinfo -l mod_neurolearn.zip
+     Debe mostrar -rw-r--r-- y NUNCA ----------.
+
+Como saber que quedo bien:
+   - El script termina con "RESULTADO: VALIDO (permisos de lectura correctos)".
+   - El instalador de Moodle acepta el paquete sin errores.
+
+
+3) EL BACKUP DEL CURSO FALLA (BACKUP/RESTORE NO IMPLEMENTADO)
+--------------------------------------------------------------------------------
+Que paso:
+   Al intentar respaldar el curso, Moodle lanzaba una excepcion y el backup no se
+   generaba.
+
+Como se detecto (paso a paso):
+   a) Se reviso lib.php y se encontro que el plugin declara:
+         FEATURE_BACKUP_MOODLE2 => true
+   b) Se busco la carpeta backup/moodle2/ y no existia.
+   c) Se ejecuto un backup real del curso con backup_controller:
+         plugin_supports(FEATURE_BACKUP_MOODLE2) = TRUE
+         existe backup_neurolearn_activity_task.class.php = NO
+         BACKUP ERROR: Class "backup_neurolearn_activity_task" not found
+
+Por que ocurre:
+   El plugin dice que soporta backup, pero no incluye las 4 clases obligatorias
+   que Moodle necesita para respaldar y restaurar la actividad.
+
+Como se corrige:
+   Opcion rapida (5 minutos): cambiar en lib.php
+         FEATURE_BACKUP_MOODLE2 => false
+   Opcion definitiva: crear las 4 clases dentro de backup/moodle2/:
+         backup_neurolearn_activity_task.class.php
+         backup_neurolearn_stepslib.php
+         restore_neurolearn_activity_task.class.php
+         restore_neurolearn_stepslib.php
+   (se puede tomar como modelo un modulo simple como mod_page).
+
+Como saber que quedo bien:
+   - El backup del curso termina sin excepciones.
+   - El archivo .mbz se genera y se puede restaurar.
+
+
+4) LA ACTIVIDAD NO SE PUEDE BORRAR
+--------------------------------------------------------------------------------
+Que paso:
+   Al intentar eliminar la actividad desde el curso, Moodle mostraba el mismo
+   error del backup y la actividad seguia apareciendo.
+
+Como se detecto (paso a paso):
+   a) Se ejecuto course_delete_module() sobre una actividad de prueba.
+   b) La papelera de reciclaje intento respaldar el modulo antes de borrarlo.
+   c) Como el backup falla (error 3), el borrado se cancela:
+         course_delete_module()
+           -> tool_recyclebin_pre_course_module_delete()
+           -> backup_controller
+           -> Class "backup_neurolearn_activity_task" not found
+
+Por que ocurre:
+   Es una consecuencia directa del error 3. La papelera de reciclaje viene
+   activada por defecto en Moodle.
+
+Como se corrige:
+   - Con la correccion del error 3 queda resuelto.
+   - Mientras tanto, se puede desactivar temporalmente la papelera en
+     Administracion > Plugins > Papelera de reciclaje.
+
+Como saber que quedo bien:
+   - Se crea una actividad, se borra y desaparece de mdl_course_modules.
+
+
+5) EL LIBRO DE CALIFICACIONES NUNCA RECIBE NOTAS
+--------------------------------------------------------------------------------
+Que paso:
+   El estudiante lee la actividad y responde los microquices, pero el profesor ve
+   "0 estudiantes", "0% de retencion" y "0 intervenciones". La nota del curso
+   queda vacia.
+
+Como se detecto (paso a paso):
+   a) Se consulto la tabla local del plugin:
+         SELECT COUNT(*) FROM mdl_neurolearn_grades;   -- 0
+   b) Se consulto el libro de calificaciones de Moodle:
+         SELECT COUNT(*) FROM mdl_grade_grades gg
+           JOIN mdl_grade_items gi ON gi.id = gg.itemid
+          WHERE gi.itemmodule = 'neurolearn';          -- 0
+   c) Se busco en el codigo quien guarda la nota:
+         grep -rn "neurolearn_save_student_grade" src/moodle-plugin
+      Solo aparece la definicion en lib.php (linea 186). Nunca se llama.
+   d) Se reviso db/services.php y estaba vacio:
+         $functions = [];
+         $services  = [];
+   e) Se reviso el JavaScript: al finalizar la lectura el boton dice "Tus
+      metricas fueron guardadas en Moodle", pero el JS solo envia datos a la API
+      FastAPI; no llama a Moodle en ningun momento.
+
+Por que ocurre:
+   Falta el canal de vuelta API -> Moodle. La funcion para guardar la nota existe,
+   pero nadie la invoca y no hay endpoint ni web service para hacerlo.
+
+Como se corrige (dos opciones):
+   Opcion A - endpoint AJAX (mas simple):
+     1. Crear ajax.php en la raiz del plugin con require_sesskey() y validacion
+        de la capability.
+     2. Llamar a neurolearn_save_student_grade() con la nota calculada.
+     3. Desde event_tracker.js hacer fetch() a ese archivo al finalizar.
+   Opcion B - web service (mas formal):
+     1. Crear classes/external/save_grade.php.
+     2. Declararlo en db/services.php.
+     3. Llamarlo con token desde el JS o desde la API.
+
+Como saber que quedo bien:
+   - Despues de una sesion de estudiante, mdl_neurolearn_grades tiene filas.
+   - El libro de calificaciones muestra la nota.
+   - El dashboard muestra el estudiante y su nota (no 0).
+
+
+6) EL PLUGIN NO CUMPLE LA API DE PRIVACIDAD (GDPR)
+--------------------------------------------------------------------------------
+Que paso:
+   El plugin guarda datos personales (usuario, atencion, respuestas), pero no
+   aparece como conforme en la herramienta de privacidad de Moodle.
+
+Como se detecto (paso a paso):
+   a) Se busco el archivo classes/privacy/provider.php y no existe.
+   b) Se ejecuto la comprobacion oficial de Moodle:
+         class_exists('mod_neurolearn\privacy\provider');      // false
+         component_is_compliant('mod_neurolearn');              // false
+
+Por que ocurre:
+   Todo plugin que guarda datos de usuarios debe implementar la Privacy API.
+
+Como se corrige:
+   Crear classes/privacy/provider.php con:
+     - get_metadata()
+     - get_contexts_for_userid()
+     - export_user_data()
+     - delete_data_for_user()
+   No basta un null_provider porque el plugin si almacena datos personales.
+
+Como saber que quedo bien:
+   - component_is_compliant('mod_neurolearn') devuelve true.
+   - La herramienta "Privacidad de datos" muestra el plugin sin advertencias.
+
+
+7) FALTA EL ARCHIVO index.php
+--------------------------------------------------------------------------------
+Que paso:
+   La direccion http://localhost:8090/mod/neurolearn/index.php?id=2 devuelve 404.
+
+Como se detecto (paso a paso):
+   a) Se hizo la peticion GET a esa URL.
+   b) Respuesta: 404.
+   c) Se reviso la carpeta del plugin y el archivo index.php no existe.
+
+Por que ocurre:
+   Moodle espera un index.php en cada modulo para listar sus actividades.
+
+Como se corrige:
+   Agregar un index.php estandar de modulo (require_login, contexto del curso,
+   tabla de actividades y enlaces a view.php). Se puede tomar como modelo
+   mod/page/index.php.
+
+Como saber que quedo bien:
+   - La URL devuelve 200 y lista las actividades del curso.
+
+
+8) LOS EVENTOS DE MOODLE NO SE DISPARAN
+--------------------------------------------------------------------------------
+Que paso:
+   Las visitas a la actividad no quedan registradas en el log de Moodle.
+
+Como se detecto (paso a paso):
+   a) Se consulto el log estandar:
+         SELECT COUNT(*) FROM mdl_logstore_standard_log
+          WHERE component = 'mod_neurolearn';            -- 0
+   b) Se reviso view.php: el evento se crea pero nunca se dispara:
+         $event = \mod_neurolearn\event\course_module_viewed::create([...]);
+         // falta $event->trigger();
+   c) Se reviso db/events.php y no existe, por lo que el observer del plugin
+      nunca se registra. El archivo classes/observer.php es codigo muerto.
+
+Por que ocurre:
+   Falta la llamada trigger() y falta el registro de observers.
+
+Como se corrige:
+   - Agregar $event->trigger(); en view.php despues de require_capability().
+   - Si se necesita observer, crear db/events.php y registrar el callback.
+   - Si no se usa el observer, eliminar classes/observer.php.
+
+Como saber que quedo bien:
+   - Despues de una visita, el log tiene filas con component = mod_neurolearn.
+
+
+9) EL RESET DE CURSO NO LIMPIA LOS DATOS DEL PLUGIN
+--------------------------------------------------------------------------------
+Que paso:
+   En "Reiniciar curso" el modulo aparece como "no soportado" y las notas locales
+   no se borran.
+
+Como se detecto (paso a paso):
+   a) Se abrio course/reset.php?id=2.
+   b) En el HTML aparece el campo unsupneurolearn (unsupported = no soportado).
+   c) Se reviso lib.php y no existe la funcion neurolearn_reset_userdata().
+
+Por que ocurre:
+   Moodle solo muestra el modulo en el reset si el plugin implementa esa funcion.
+
+Como se corrige:
+   Implementar en lib.php:
+         function neurolearn_reset_userdata($data) {
+             global $DB;
+             $status = [];
+             $instancias = $DB->get_records('neurolearn',
+                              ['course' => $data->courseid]);
+             foreach ($instancias as $inst) {
+                 $DB->delete_records('neurolearn_grades',
+                                     ['neurolearn_id' => $inst->id]);
+             }
+             $status[] = [
+                 'component' => get_string('modulename', 'mod_neurolearn'),
+                 'item'      => 'Notas NeuroLearn reiniciadas',
+                 'error'     => false,
+             ];
+             return $status;
+         }
+
+Como saber que quedo bien:
+   - El modulo aparece en el formulario de reset.
+   - Al ejecutar el reset, las filas de notas desaparecen.
+
+
+10) SE PIERDE EL ULTIMO LOTE DE EVENTOS AL FINALIZAR
+--------------------------------------------------------------------------------
+Que paso:
+    Al pulsar "Finalizar lectura", los ultimos eventos de la sesion no llegan a
+    la API.
+
+Como se detecto (paso a paso):
+    a) Se leyo amd/src/event_tracker.js.
+    b) finishSession() marca readingFinished = true ANTES de llamar a
+       dispatchBatch(), y dispatchBatch() retorna de inmediato si esa bandera
+       esta activa:
+           async function finishSession() {
+               readingFinished = true;     // <-- primero
+               clearInterval(timerId);
+               await dispatchBatch();      // <-- retorna sin enviar
+           }
+           async function dispatchBatch() {
+               if (... || readingFinished) return;
+           }
+
+Por que ocurre:
+    El orden de las instrucciones bloquea el envio final.
+
+Como se corrige:
+    Invertir el orden o agregar un parametro force:
+           async function finishSession() {
+               clearInterval(timerId);
+               await dispatchBatch(true);
+               readingFinished = true;
+           }
+           async function dispatchBatch(force = false) {
+               if (isDispatching || !config || !config.isStudent) return;
+               if (readingFinished && !force) return;
+               ...
+           }
+    Recordar recompilar amd/build despues del cambio.
+
+Como saber que quedo bien:
+    - La API recibe el ultimo lote al finalizar la sesion.
+
+
+11) EL GRAFICO DEL DOCENTE DIBUJA DATOS FICTICIOS
+--------------------------------------------------------------------------------
+Que paso:
+    Con 0 estudiantes y 0 sesiones, el dashboard igual mostraba una curva de
+    atencion "creible" (85%, 80%, 72%...). Eso puede confundir al jurado.
+
+Como se detecto (paso a paso):
+    a) Se reviso amd/src/dashboard_widget.js, lineas 33-37.
+    b) Si la API devuelve timeline vacio, el codigo usa una serie inventada:
+           let points = data && data.length > 0 ? data : [
+               { t: '0s', s: 85 }, { t: '15s', s: 80 }, ...
+           ];
+
+Por que ocurre:
+    Se dejo un fallback de demostracion dentro del render.
+
+Como se corrige:
+    Eliminar la serie ficticia y mostrar un mensaje de estado vacio:
+           if (!data || !data.length) {
+               ctx.fillStyle = '#64748b';
+               ctx.font = '14px sans-serif';
+               ctx.fillText('Aun no hay datos de atencion.', 40, 80);
+               return;
+           }
+
+Como saber que quedo bien:
+    - Con 0 sesiones, el canvas muestra "sin datos" y no una curva.
+
+
+12) LOS PARAMETROS DEL FORMULARIO NO SE USAN
+--------------------------------------------------------------------------------
+Que paso:
+    El profesor configura "umbral de atencion" y "tiempo minimo de lectura", pero
+    cambiar esos valores no modifica el comportamiento del sistema.
+
+Como se detecto (paso a paso):
+    a) Se busco el uso de attentionThreshold y min_reading_time en todo el codigo.
+    b) attentionThreshold solo se define en view.php (linea 68) y no se usa en el
+       JavaScript.
+    c) min_reading_time solo aparece en mod_form.php, install.xml y los idiomas.
+    d) El backend usa un umbral fijo: neuro_engine.py linea 47
+           (attention_score >= 0.48).
+
+Por que ocurre:
+    Los campos se agregaron al formulario y a la base, pero nunca se conectaron
+    con la logica.
+
+Como se corrige:
+    Elegir una de dos:
+    - Usarlos: enviar attention_threshold en el payload y aplicarlo en
+      evaluate_intervention_trigger(); usar min_reading_time para validar la
+      sesion o calcular la nota.
+    - Eliminarlos del formulario y de la base para no prometer configuracion
+      que no existe.
+
+Como saber que quedo bien:
+    - Cambiar el umbral en el formulario altera el comportamiento del motor,
+      o el campo ya no aparece.
+
+
+13) NO HAY WEB SERVICES DECLARADOS
+--------------------------------------------------------------------------------
+Que paso:
+    La API no tiene forma oficial de comunicarse con Moodle.
+
+Como se detecto (paso a paso):
+    a) Se abrio db/services.php.
+    b) Contenido actual:
+           $functions = [];
+           $services  = [];
+
+Por que ocurre:
+    Nunca se declararon funciones externas.
+
+Como se corrige:
+    Declarar al menos mod_neurolearn_save_grade y mod_neurolearn_get_activity
+    (esto habilita la Opcion B del error 5).
+
+Como saber que quedo bien:
+    - Administracion > Servicios web > Funciones externas muestra las funciones
+      del plugin.
+
+
+14) RIESGO DE XSS EN EL MODAL DE PREGUNTAS
+--------------------------------------------------------------------------------
+Que paso:
+    El modal inserta el texto de la pregunta, las opciones y la
+    retroalimentacion con innerHTML, sin escapar.
+
+Como se detecto (paso a paso):
+    a) Se leyo amd/src/active_recall_modal.js.
+    b) Se encontraron inserciones directas:
+           optionsHtml += `<span ...>${opt}</span>`;
+           overlay.innerHTML = `... ${quiz.pregunta} ...`;
+           feedback.innerHTML = `... ${data.feedback} ...`;
+
+Por que ocurre:
+    Si el banco de preguntas o el feedback contienen HTML o JavaScript, se
+    ejecuta en el navegador del estudiante.
+
+Como se corrige:
+    Escapar antes de insertar:
+           const esc = (s) => String(s).replace(/[&<>"']/g, c => ({
+               '&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'
+           }[c]));
+    O construir los nodos con textContent.
+
+Como saber que quedo bien:
+    - Una pregunta con <img src=x onerror=alert(1)> se muestra como texto.
+
+
+15) DETALLES MENORES ENCONTRADOS
+--------------------------------------------------------------------------------
+    a) FEATURE_GRADE_OUTCOMES esta declarado en lib.php pero no se implementa.
+       Accion: quitarlo o implementar outcomes.
+    b) La capacidad mod/neurolearn:manage esta definida en db/access.php pero
+       nunca se usa en el codigo.
+       Accion: usarla o eliminarla.
+    c) No existe styles.css; todo el estilo esta en linea.
+       Accion: mover los estilos a styles.css.
+    d) No hay pruebas PHPUnit (no existe carpeta tests/).
+       Accion: agregar pruebas basicas de lib.php.
+    e) La clave HMAC por defecto esta escrita en el codigo (settings.php y
+       api_client.php).
+       Accion: cambiarla en produccion y no versionar el secreto.
+
+
+================================================================================
+FALSAS ALARMAS (NO SON FALLAS DEL PLUGIN)
+================================================================================
+Durante las pruebas aparecieron errores que al principio parecian del plugin,
+pero al revisarlos se comprobo que eran de la prueba o del core de Moodle:
+
+1. "Error reading from database" y "codingerror" al crear la actividad:
+   ocurria porque el POST de prueba iba incompleto (faltaba el campo instance o
+   availabilityconditionsjson). Al enviar el formulario completo, la actividad se
+   creo correctamente y guardo la nota (grade = 80).
+
+2. El texto [[corrupted_archive_structure]]:
+   el string no esta definido en el idioma ingles de Moodle 5.3.1. Es un detalle
+   del core, no del plugin.
+
+3. "Permiso denegado" al subir el ZIP:
+   se creia que era un problema de permisos de escritura en el servidor, pero
+   Apache si podia escribir en mod/. El problema real eran los permisos de
+   lectura DENTRO del ZIP (errores 1 y 2).
+
+
+================================================================================
+LO QUE SI FUNCIONA (VERIFICADO)
+================================================================================
+- Instalacion: el ZIP actual pasa el validador oficial de Moodle (VALIDO).
+- Formulario crear/editar: probado con POST real; guarda nombre, contenido y
+  nota (se verifico grademax = 80).
+- view.php: responde 200 al estudiante, carga el tracker AMD y muestra el boton
+  de finalizar.
+- report.php: responde 200 al profesor y 404 al estudiante (permiso correcto).
+- Idiomas: 50 claves en ingles y 50 en espanol, sin faltantes.
+- Bundles AMD: los 3 archivos (.min.js) existen y se sirven correctamente.
+
+
+================================================================================
+RESUMEN POR SEVERIDAD
+================================================================================
+CRITICOS (bloquean el uso normal)
+  1. Subida del ZIP con permisos 000
+  2. ZIP de Windows sin permisos POSIX
+  3. Backup del curso falla
+  4. No se puede borrar la actividad
+  5. El libro de calificaciones no recibe notas
+  6. Sin proveedor de privacidad (GDPR)
+
+ALTOS
+  7. Falta index.php
+  8. Los eventos no se disparan
+  9. El reset de curso no limpia datos
+ 10. Se pierde el ultimo lote de eventos
+ 11. El grafico muestra datos ficticios
+
+MEDIOS
+ 12. Parametros del formulario sin uso
+ 13. Sin web services
+ 14. Riesgo de XSS en el modal
+
+MENORES
+ 15. Grade outcomes, capability sin uso, styles.css, tests, HMAC hardcodeada
+
+
+================================================================================
+ORDEN SUGERIDO PARA CORREGIR
+================================================================================
+1. Errores 1 y 2: usar docs/generar_zip_plugin.py y verificar con zipinfo.
+2. Error 3 (y con el, el 4): poner FEATURE_BACKUP_MOODLE2 = false como parche
+   rapido, o implementar las 4 clases de backup.
+3. Error 5: sincronizar la nota con Moodle (AJAX o web service). Es lo que el
+   jurado va a probar.
+4. Error 6: agregar classes/privacy/provider.php.
+5. Errores 7, 8 y 9: index.php, trigger() del evento, reset_userdata().
+6. Errores 10, 11 y 14: corregir el JS y RECOMPILAR amd/build.
+7. Errores 12, 13 y 15: mejoras finales.
+
+Importante: cada cambio en amd/src exige regenerar el bundle en amd/build; si no
+se recompila, el navegador sigue usando el JavaScript anterior.
+
+
+================================================================================
+CHECKLIST FINAL (COMO SABER QUE TODO QUEDO BIEN)
+================================================================================
+[ ] El ZIP se genera con permisos -rw-r--r-- y pasa el validador de Moodle.
+[ ] El backup del curso termina sin excepciones.
+[ ] La actividad se puede borrar con la papelera activa.
+[ ] Tras una sesion de estudiante, mdl_neurolearn_grades tiene filas.
+[ ] El libro de calificaciones muestra la nota del estudiante.
+[ ] El dashboard muestra el estudiante y su nota (no 0).
+[ ] Con 0 sesiones, el grafico dice "sin datos".
+[ ] component_is_compliant('mod_neurolearn') devuelve true.
+[ ] GET /mod/neurolearn/index.php?id=2 devuelve 200.
+[ ] El log de Moodle registra la visita a la actividad.
+[ ] El reset de curso limpia las notas.
+[ ] El ultimo lote de eventos llega a la API.
+[ ] Una pregunta con HTML se muestra como texto.
+
+
+================================================================================
+FIN DEL DOCUMENTO
+================================================================================

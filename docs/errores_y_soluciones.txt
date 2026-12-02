@@ -1,0 +1,82 @@
+﻿================================================================================
+NEUROLEARN - REGISTRO DE ERRORES, INCOMPATIBILIDADES Y SOLUCIONES (FASE 2)
+CONTROL DE INCIDENCIAS, OPTIMIZACIONES Y CORRECCIONES TÉCNICAS
+================================================================================
+Proyecto: NeuroLearn - Fase 2
+Fecha: 2026-11-15
+
+--------------------------------------------------------------------------------
+REGISTRO DE INCIDENCIAS Y SOLUCIONES TÉCNICAS
+--------------------------------------------------------------------------------
+INCIDENCIA #001:
+- Componente: Motor Docker Desktop en Windows (Daemon de fondo).
+- Error detectado: 'failed to connect to the docker API at npipe:////./pipe/dockerDesktopLinuxEngine'.
+  El servicio de fondo com.docker.service no estaba iniciado en el sistema operativo Windows.
+- Causa raíz: Docker Desktop no se ejecuta automáticamente como servicio elevado sin sesión activa del backend.
+- Solución aplicada: Inicialización controlada del proceso com.docker.backend.exe en modo daemon asíncrono, vinculándose exitosamente al subsistema WSL2 y exponiendo el socket/named pipe de Docker Engine. Verificado con 'docker ps' (código 0).
+- Estado: RESUELTO.
+
+--------------------------------------------------------------------------------
+INCIDENCIA #002:
+- Componente: Backend FastAPI / SQLAlchemy AsyncIO (neurolearn_api).
+- Error detectado: 'ImportError: The SQLAlchemy asyncio module requires that the Python greenlet library is installed.'
+- Causa raíz: SQLAlchemy 2.0+ con motor asyncpg requiere la librería 'greenlet' para el manejo de contexto de corrutinas en operaciones asíncronas de base de datos.
+- Solución aplicada: Inclusión explícita de 'greenlet>=3.0.0' en 'requirements.txt' y reconstrucción del contenedor.
+- Estado: RESUELTO.
+
+--------------------------------------------------------------------------------
+INCIDENCIA #003:
+- Componente: Montaje de volúmenes en Moodle 5.x (moodle_app en docker-compose.yml).
+- Error detectado: 'cp: cannot stat /bitnami/moodle/config.php' y 'Persisted Moodle codebase predates the /public layout'.
+- Causa raíz: En Moodle 5.x, la raíz web se ubica en '/opt/bitnami/moodle/public/'. Montar el plugin en '/bitnami/moodle/mod/neurolearn' durante el primer arranque hacía que el directorio de persistencia no estuviera vacío, provocando una falsa detección de migración previa.
+- Solución aplicada: Actualización del punto de montaje del plugin a '/opt/bitnami/moodle/public/mod/neurolearn' y preservación de 'moodle_data:/bitnami/moodle' para la persistencia de datos.
+- Estado: RESUELTO.
+
+--------------------------------------------------------------------------------
+INCIDENCIA #004:
+- Componente: Motor Relacional Moodle LMS (moodle_db en docker-compose.yml).
+- Error detectado: '!! database postgres (15.20) !! [System] version 17 is required and you are running 15.20'.
+  El script 'admin/cli/install.php' de Moodle 5.3.1 abortaba la instalación inmediatamente al verificar la versión de PostgreSQL.
+- Causa raíz: Moodle 5.3.1 (Build 20261112) elevó el requisito mínimo mandatorio de base de datos a PostgreSQL 17.0. La configuración original especificaba 'postgres:15-alpine'.
+- Solución aplicada:
+  1. Actualización de 'docker-compose.yml' a la imagen oficial 'postgres:17-alpine'.
+  2. Creación del documento 'arquitectura_y_estructura_fase_2_v3.txt' especificando la compatibilidad con PostgreSQL 17+.
+  3. Reinicialización limpia de los volúmenes de base de datos. Verificado con éxito: 501 tablas creadas en Moodle y soporte completo para esquemas XMLDB.
+- Estado: RESUELTO.
+
+--------------------------------------------------------------------------------
+INCIDENCIA #005:
+- Componente: Montaje de carpetas de desarrollo y ciclo de vida de persistencia Bitnami.
+- Error detectado: 'rm: cannot remove /opt/bitnami/moodle/public/mod/neurolearn: Device or resource busy' y posterior 'Missing version.php'.
+- Causa raíz: Durante el inicio, la rutina 'restore_persisted_app' de Bitnami ejecuta 'rm -rf /opt/bitnami/moodle' para sustituir el directorio raíz por un enlace simbólico que apunta a '/bitnami/moodle'. Montar una carpeta del host directamente en '/opt/bitnami/moodle/public/mod/neurolearn' convertía ese subdirectorio en un punto de montaje activo del kernel Linux, lo que causaba que el comando 'rm -rf' intentara desvincular los archivos internos y fallara con EBUSY al intentar borrar el directorio de montaje.
+- Solución aplicada:
+  1. Montaje del plugin redirigido al volumen persistente: './moodle-plugin/mod_neurolearn:/bitnami/moodle/public/mod/neurolearn'.
+  2. Restauración integral de los archivos fuente desde 'mod_neurolearn.zip' mediante 'package_plugin.py'.
+  3. Al no existir montajes dentro de '/opt/bitnami/moodle', 'rm -rf' se ejecuta limpiamente en 15 segundos y crea el symlink a '/bitnami/moodle', donde el plugin reside intacto con 'version.php'. Verificado con 'core_plugin_manager' en estado 'uptodate'.
+- Estado: RESUELTO.
+
+--------------------------------------------------------------------------------
+INCIDENCIA #006:
+- Componente: Cliente HTTP cURL en Moodle PHP (api_client.php).
+- Error detectado: En un entorno de contenedores Docker, las llamadas server-to-server dirigidas a 'http://localhost:8000' fallaban por 'Connection refused', ya que 'localhost' dentro de 'moodle_app' hace referencia al loopback del contenedor Apache y no al host o al servicio FastAPI.
+- Causa raíz: Conflicto de direccionamiento entre el contexto del servidor (PHP cURL dentro de la red Docker) y el contexto del cliente (JavaScript fetch en el navegador del usuario).
+- Solución aplicada:
+  1. Desdoblamiento de arquitectura de red en 'api_client.php':
+     - 'get_server_api_url()': Lee 'NEUROLEARN_API_INTERNAL_URL' (por defecto 'http://neurolearn_api:8000') para llamadas cURL internas entre Moodle y FastAPI.
+     - 'get_api_url()': Mantiene la URL pública ('http://localhost:8000') inyectada en la configuración del cliente JavaScript 'event_tracker.js'.
+  2. Adición de la variable de entorno 'NEUROLEARN_API_INTERNAL_URL' en 'docker-compose.yml'.
+  3. Verificado con éxito: Handshake HMAC y emisión de token JWT completados en < 18 ms desde Moodle CLI.
+- Estado: RESUELTO.
+
+--------------------------------------------------------------------------------
+INCIDENCIA #007:
+- Componente: Empaquetado del plugin y pantalla 'Instalar plugin desde ZIP' (tool_installaddon).
+- Error detectado: La instalación desde ZIP fallaba. En los paquetes afectados, Moodle abortaba con 'core_plugin/corrupted_archive_structure' (mostrado como '[[corrupted_archive_structure]]' porque ese string no está definido en el core de Moodle 5.3.1) o, si no se seleccionaba el tipo, con 'Unable to detect the plugin type. Please choose the plugin type manually.'.
+- Evidencia: Se auditaron los 7 intentos almacenados en 'moodledata/temp/tool_installaddon/<hash>/plugin.zip'. Uno de los paquetes (196 entradas) tenía TODAS las entradas con modo POSIX '000'; el otro (186 entradas) tenía '666'. Con el paquete en '000', 'detect_plugin_component()' devolvía false (warning 'file_get_contents(...version.php): Failed to open stream: No such file or directory') y 'unzip_plugin_file()' lanzaba 'corrupted_archive_structure'.
+- Causa raíz: El ZIP fue generado en Windows con 'Compress-Archive' (o con un script que usa 'zipfile.writestr' sin 'external_attr'). Estos métodos no almacenan permisos POSIX; al descomprimirse en Linux los archivos quedan en modo 000 y el proceso Apache (usuario daemon) no puede leerlos. El mecanismo aplica a cualquier plugin, no solo a NeuroLearn.
+- Solución aplicada:
+  1. Procedimiento de empaquetado correcto documentado en 'docs/auditoria_mod_neurolearn_fase_2.md' (Anexo A).
+  2. Script 'docs/generar_zip_plugin.py' que genera el ZIP con raíz 'neurolearn', permisos 0644 y verificación automática (falla si algún archivo queda sin lectura).
+  3. Verificación previa a la subida: 'zipinfo -l mod_neurolearn.zip' debe mostrar '-rw-r--r--' (nunca '----------').
+  4. El 'mod_neurolearn.zip' actual fue validado con el instalador oficial de Moodle ('core\update\validator') con resultado VÁLIDO y permisos 666.
+- Estado: RESUELTO.

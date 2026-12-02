@@ -1,0 +1,77 @@
+================================================================================
+NEUROLEARN - DOCUMENTO DE ESPECIFICACIÓN MVP FASE 2 V1
+PLUGIN OFICIAL DE ACTIVIDAD PARA MOODLE (MOD_NEUROLEARN)
+================================================================================
+
+TIPO DE PROYECTO:
+Sistema Adaptativo de Neuroaprendizaje Integrado a Moodle LMS
+
+CATEGORÍA PRINCIPAL:
+Neurociencia Cognitiva Aplicada a Entornos Virtuales de Aprendizaje (LMS)
+
+CATEGORÍA SECUNDARIA:
+Inteligencia Artificial Local & Integración Moodle Plugin
+
+================================================================================
+1. DESCRIPCIÓN DEL ALCANCE EN FASE 2
+================================================================================
+NeuroLearn Fase 2 transforma el prototipo aislado en un módulo de actividad 
+reutilizable e instalable en Moodle 4.x / 5.x (`mod_neurolearn`). 
+
+El plugin permite a los docentes crear lecturas adaptativas en sus cursos. 
+Mientras el estudiante lee el contenido en Moodle, un módulo JS en segundo plano 
+captura las microinteracciones pasivas y las envía al backend en FastAPI. 
+El modelo de Machine Learning (`RandomForestClassifier`) detecta lapsos de 
+baja atención y dispara microquices de Active Recall dentro de la interfaz de Moodle, 
+sincronizando el desempeño final con el Libro de Calificaciones de la institución.
+
+================================================================================
+2. MATRIZ DE FUNCIONALIDADES NUCLEARES (F1 - F8)
+================================================================================
+
+[F1] Ciclo de Vida de Actividad Moodle (mod_neurolearn):
+- Instalación mediante ZIP o copia en `/mod/neurolearn`.
+- Creación de lectura adaptativa por el docente desde el editor de curso de Moodle.
+- Configuración de parámetros: tiempo mínimo de lectura, sensibilidad del modelo.
+
+[F2] Autenticación Transparente & Single Sign-On (SSO):
+- Handshake automático entre la sesión activa de Moodle y el backend FastAPI.
+- Generación de token JWT efímero por sesión de estudio sin requerir relogin.
+
+[F3] Visor Inmersivo de Lectura Nativo (view.php):
+- Renderizado de contenido educativo estructurado en HTML5/CSS dentro del marco Moodle.
+- Control visual de progreso y secciones de lectura.
+
+[F4] Ingestor de Microinteracciones AMD JavaScript (event_tracker.js):
+- Captura pasiva: delta de scroll, clics, inactividad motriz, cambios de visibilidad (`visibilitychange`).
+- Empaquetado en lote (Batching) en buffer local con despacho exacto cada 5 segundos.
+
+[F5] Clasificador ML Local Asíncrono (FastAPI Engine):
+- Recepción de lote en `/api/v1/events/batch`.
+- Extracción de vector de características y clasificación en RAM (< 50ms) en 3 niveles: Alta, Media, Baja.
+
+[F6] Motor de Intervención Adaptativa (ActiveRecallModal.js):
+- Ante nivel 'Baja Atención', despliegue automático de modal interactivo en Moodle.
+- Bloqueo suave del contenido hasta responder el reto cognitivo.
+- Retroalimentación neuroeducativa inmediata tras la respuesta.
+
+[F7] Sincronización con Libro de Calificaciones de Moodle (Gradebook API):
+- Envío automático de la nota de comprensión y retención calculada al finalizar 
+  la sesión de estudio a través de las funciones nativas `neurolearn_update_grades()`.
+
+[F8] Bloque Analítico Docente Integrado (Dashboard Moodle):
+- Visualización gráfica (Recharts/Chart.js) de la curva temporal de atención del 
+  estudiante directamente en el panel de reporte del curso de Moodle.
+
+================================================================================
+3. REQUISITOS NO FUNCIONALES CLAVE (RNF)
+================================================================================
+- RNF01 (Latencia Backend API): Tiempo de respuesta del endpoint `/events/batch` < 200 ms.
+- RNF02 (Frecuencia de Red Cliente): Tráfico de red restringido a 1 petición HTTP 
+  cada 5 segundos por estudiante (Batching estricto).
+- RNF03 (Aislamiento de BD): Cero escrituras de series temporales de alta frecuencia 
+  en la base de datos principal de Moodle; todo se almacena en la BD de analítica.
+- RNF04 (Compatibilidad Moodle): Estricto cumplimiento de las guías de código 
+  Moodle (PHP CodeSniffer / Moodle Coding Style) y compatibilidad con PHP 8.1+.
+- RNF05 (Privacidad & GDPR): Cero almacenamiento de datos biométricos o cámaras. 
+  Solo se procesan vectores numéricos de interacción del puntero/teclado.

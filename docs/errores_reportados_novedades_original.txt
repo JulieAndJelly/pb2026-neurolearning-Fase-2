@@ -1,0 +1,57 @@
+================================================================================
+COPIA DE RESPALDO - CONTENIDO ORIGINAL DE NOVEDADES.TXT
+(errores reportados por el equipo; se conserva aqui porque NOVEDADES.txt
+ ahora contiene el backlog funcional del plugin)
+================================================================================
+
+DOCUMENTACIÓN ERRORES ENCONTRADOS NEUROLEARNING
+1) Se realizo 7 intentos de subida, pero nos marcaba error al momento de querer ejecutarlo o subirlo, esto era provocado porque no tenia acceso de lectura que fue una falla de configuración inicial, provocando que todas las subidas terminen en error. El problema no era el contenido del plugin ni el usuario. Era el archivo ZIP: los archivos dentro del paquete no tenian permiso de lectura (modo 000). Al descomprimirse en Linux, el usuario que ejecuta Moodle (daemon) no puede leer version.php y la instalacion se cancela.
+
+2) Tambien otro error encontrado fue el ZIP que se generó en Windows, porque no guardan permisos POSIX, porque quedaban sin permisos de lectura. El problema principal fue el Compress-Archive que hace que no se guarden los permisos POSIX, en Windows casi no se nota pero en Linux si
+
+3) Cuando se intento respaldar un curso, el servicio de Moodle lanzaba una excepción y el backup no se generaba, en la documentación del plugin se dice que soporta backup pero en cambio no incluye las 4 clases que son obligatorias para que Moodle pueda respaldar y restaurar la actividad, las 4 clases son:
+backup_neurolearn_activity_task.class.php
+backup_neurolearn_stepslib.php
+restore_neurolearn_activity_task.class.php
+restore_neurolearn_stepslib.php
+
+4) Con la creación de una actividad, se probo que no se puede borrar, al igual que el backup nos mostraba el mismo error y esa actividad seguía apareciendo, esto viene siendo provocado también por el error anterior de las 4 clases que no fueron creadas debido a que la papelera de reciclaje viene activada por defecto en Moodle
+
+5) En la parte de calificaciones no se recibe o no accede a las notas, porque se realizo actividades donde se respondia los microquizz, pero cuando se pasa a la pantalla de profesor se observa que sale "0 estudiantes", "0% de retencion" y "0 intervenciones", por lo tanto la nota del curso queda vacia, esto es debido a la falta en el canal de vuelta API - Moodle,  porque la función para guardar la nota si existe pero no se invoca por lo tanto no hay un endpoint ni web service para hacerlo
+
+6) Como es un plugin guarda datos personales como usuario, atención y respuestas, pero en cambio, no aparece como conforme es la herramienta de privacidad de Moodle, se sabe que todo plugin debe cumplir o implementar la Privacy API
+
+7) Falta el archivo Index.php, porque cuando se ejecuta en la dirección marca o devuelve el error 404, se sabe que Moodle espera un index.php para que en cada modulo se pueda listar sus actividades 
+
+8) Cada que se visitaba una actividad o se la aperturaba no se marcaba o no se registraba en el log de Moodle, esto ocurria por la falta de la llamada trigger() y falta también el registro de observers
+
+9) Cuando se reiniciaba un curso el modulo aparece como "no soportado" y las notas locales no se borran, esto sucede porque Moodle solo muestra el modulo en el reset si el plugin implementa esta función 
+
+10) Cuando se finaliza la lectura seleccionando el botón, los últimos eventos de la sesión no llegan hasta la API, porque el orden de las instrucciones bloquea el envió final
+
+11) Como anteriormente se menciono que no se registraba las notas cuando el docente genera el grafico hace dibujos ficticios porque como tiene 0 estudiantes, y 0 sesiones, el dashboard mostraba una curva de atención "increíble" porque esto va a generar confusion, esto paso porque existe un fallback de demostración dentro del render
+
+12) Cuando el profesor configura "umbral de atención" y el tiempo mínimo de lectura, pero cuando cambia esos valores no modifica el comportamiento del sistema lo que provoca es que los campos se agregan al formulario y  a la base pero nunca se conectaron con la lógica dejándolos ahi en el aire 
+
+13) La API no tiene forma de manera oficial de conectarse o comunicarse con Moodle porque nunca se declararon funciones externas solo fue de manera local
+
+14) El modal inserta el texto de la pregunta, las opciones y la retroalimentacion con innerHTML, sin escapar. Esto ocurre si el banco de preguntas o el feedback contienen HTML o JavaScript, porque se va a ejecutar en el navegador del estudiante
+
+ESTO SI ME AYUDO LA IA OK?
+SON DETALLES MENORES PERO TOCA REVISARLOS
+    a) FEATURE_GRADE_OUTCOMES esta declarado en lib.php pero no se implementa.
+       Accion: quitarlo o implementar outcomes.
+    b) La capacidad mod/neurolearn:manage esta definida en db/access.php pero
+       nunca se usa en el codigo.
+       Accion: usarla o eliminarla.
+    c) No existe styles.css; todo el estilo esta en linea.
+       Accion: mover los estilos a styles.css.
+    d) No hay pruebas PHPUnit (no existe carpeta tests/).
+       Accion: agregar pruebas basicas de lib.php.
+    e) La clave HMAC por defecto esta escrita en el codigo (settings.php y
+       api_client.php).
+       Accion: cambiarla en produccion y no versionar el secreto.
+
+================================================================================
+FIN DE LA COPIA DE RESPALDO
+================================================================================
