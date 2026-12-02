@@ -1,0 +1,184 @@
+/**
+ * NeuroLearn activity styles.
+ *
+ * All presentation that used to live in inline style="" attributes is
+ * centralised here so themes can override it and so the markup stays clean.
+ *
+ * @package    mod_neurolearn
+ * @copyright  2026 NeuroLearn Team - PoliByte Innovation Challenge
+ * @license    http://www.gnu.org/copyleft/gpl.html GNU GPL v3 or later
+ */
+
+.neurolearn-reading-content {
+    font-size: 1.15rem;
+    line-height: 1.85;
+    max-width: 850px;
+    margin: 0 auto;
+    color: #2d3748;
+}
+
+.neurolearn-teacher-banner .neurolearn-banner-icon {
+    font-size: 1.3em;
+}
+
+.neurolearn-student-status {
+    margin-bottom: 1rem;
+}
+
+.neurolearn-status-icon {
+    font-size: 1.2em;
+}
+
+.neurolearn-modal-mountpoint {
+    position: relative;
+}
+
+/* Active Recall modal (accessible) */
+.neurolearn-modal-overlay {
+    position: fixed;
+    inset: 0;
+    width: 100vw;
+    height: 100vh;
+    background-color: rgba(15, 23, 42, 0.75);
+    backdrop-filter: blur(4px);
+    z-index: 999999;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    padding: 1rem;
+}
+
+.neurolearn-modal-box {
+    background: #ffffff;
+    border-radius: 12px;
+    max-width: 580px;
+    width: 100%;
+    box-shadow: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+    overflow: hidden;
+    animation: neurolearn-fade-in 0.3s ease-out;
+}
+
+@keyframes neurolearn-fade-in {
+    from { opacity: 0; transform: translateY(8px); }
+    to { opacity: 1; transform: translateY(0); }
+}
+
+.neurolearn-modal-header {
+    background: linear-gradient(135deg, #1e40af, #3b82f6);
+    padding: 1.25rem 1.5rem;
+    color: #ffffff;
+}
+
+.neurolearn-modal-badge {
+    background: rgba(255, 255, 255, 0.2);
+    font-size: 0.75rem;
+    font-weight: bold;
+    text-transform: uppercase;
+    padding: 0.25rem 0.5rem;
+    border-radius: 4px;
+    letter-spacing: 0.5px;
+}
+
+.neurolearn-modal-header h3 {
+    margin: 0.5rem 0 0 0;
+    font-size: 1.25rem;
+    font-weight: 700;
+    color: #ffffff;
+}
+
+.neurolearn-modal-body {
+    padding: 1.5rem;
+}
+
+.neurolearn-modal-intro {
+    font-size: 0.88rem;
+    color: #64748b;
+    margin-bottom: 1rem;
+}
+
+.neurolearn-modal-question {
+    font-size: 1.05rem;
+    font-weight: 600;
+    color: #0f172a;
+    margin-bottom: 1.25rem;
+    line-height: 1.5;
+}
+
+.neurolearn-option-item {
+    display: flex;
+    align-items: flex-start;
+    padding: 0.85rem 1rem;
+    margin-bottom: 0.65rem;
+    border: 1.5px solid #e2e8f0;
+    border-radius: 8px;
+    cursor: pointer;
+    transition: all 0.2s;
+}
+
+.neurolearn-option-item.is-selected {
+    border-color: #2563eb;
+}
+
+.neurolearn-option-item input {
+    margin-top: 0.25rem;
+    margin-right: 0.75rem;
+    accent-color: #2563eb;
+}
+
+.neurolearn-option-text {
+    font-size: 0.98rem;
+    color: #1e293b;
+    line-height: 1.4;
+}
+
+.neurolearn-modal-feedback {
+    display: none;
+    margin-top: 1rem;
+    padding: 1rem;
+    border-radius: 8px;
+}
+
+.neurolearn-modal-feedback.is-correct {
+    background-color: #ecfdf5;
+    border: 1px solid #10b981;
+}
+
+.neurolearn-modal-feedback.is-incorrect {
+    background-color: #fffbeb;
+    border: 1px solid #f59e0b;
+}
+
+.neurolearn-modal-actions {
+    display: flex;
+    justify-content: flex-end;
+    gap: 0.75rem;
+    margin-top: 1.5rem;
+}
+
+.neurolearn-modal-actions .btn-primary {
+    background-color: #2563eb;
+    border-color: #2563eb;
+}
+
+.neurolearn-modal-actions .btn-success {
+    background-color: #059669;
+    border-color: #059669;
+}
+
+/* Dashboard */
+.neurolearn-chart-empty {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 240px;
+    color: #64748b;
+    font-style: italic;
+}
+
+.neurolearn-report-header h2 {
+    font-weight: 700;
+}
+
+.neurolearn-kpi-card {
+    border-left-width: 5px !important;
+}
