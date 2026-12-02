@@ -34,7 +34,7 @@ if ($ADMIN->fulltree) {
         get_string('setting_internal_api_url', 'mod_neurolearn'),
         get_string('setting_internal_api_url_desc', 'mod_neurolearn'),
         'http://neurolearn_api:8000',
-        PARAM_URL
+        PARAM_RAW_TRIMMED
     ));
 
     // Clave secreta compartida HMAC-SHA256 para firma de peticiones.

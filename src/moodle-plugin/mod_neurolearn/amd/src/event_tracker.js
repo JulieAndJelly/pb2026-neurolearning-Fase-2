@@ -222,24 +222,38 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             if (btnFinish) {
                 if (result && result.success) {
                     btnFinish.textContent = `✓ Sesión guardada — Nota: ${result.final_grade} / ${result.grademax}`;
+                    btnFinish.classList.remove('btn-success');
+                    btnFinish.classList.add('btn-secondary');
                 } else {
-                    btnFinish.textContent = '✓ Sesión enviada';
+                    btnFinish.disabled = false;
+                    btnFinish.textContent = '⚠ Error al guardar — Reintentar';
+                    btnFinish.classList.remove('btn-success', 'btn-secondary');
+                    btnFinish.classList.add('btn-danger');
+                    readingFinished = false;
                 }
-                btnFinish.classList.remove('btn-success');
-                btnFinish.classList.add('btn-secondary');
             }
 
             const banner = document.querySelector('.neurolearn-student-status');
             if (banner) {
                 banner.textContent = '';
                 const alert = document.createElement('div');
-                alert.className = 'alert alert-success border shadow-sm py-2 px-3 mb-3';
-                const strong = document.createElement('strong');
-                strong.textContent = '🎉 Sesión completada: ';
-                alert.appendChild(strong);
-                alert.appendChild(document.createTextNode(
-                    'Tus métricas de concentración y respuestas fueron guardadas en Moodle.'
-                ));
+                if (result && result.success) {
+                    alert.className = 'alert alert-success border shadow-sm py-2 px-3 mb-3';
+                    const strong = document.createElement('strong');
+                    strong.textContent = '🎉 Sesión completada: ';
+                    alert.appendChild(strong);
+                    alert.appendChild(document.createTextNode(
+                        'Tus métricas de concentración y respuestas fueron guardadas en Moodle.'
+                    ));
+                } else {
+                    alert.className = 'alert alert-danger border shadow-sm py-2 px-3 mb-3';
+                    const strong = document.createElement('strong');
+                    strong.textContent = '⚠ Error: ';
+                    alert.appendChild(strong);
+                    alert.appendChild(document.createTextNode(
+                        'No se pudo guardar la calificación. Verifica la conexión e inténtalo nuevamente.'
+                    ));
+                }
                 banner.appendChild(alert);
             }
         } catch (error) {
