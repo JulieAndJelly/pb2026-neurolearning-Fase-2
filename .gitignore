@@ -1,0 +1,29 @@
+# Entornos virtuales Python
+venv/
+.venv/
+env/
+__pycache__/
+*.py[cod]
+*$py.class
+
+# IDE y editores
+.idea/
+.vscode/
+*.swp
+*.swo
+
+# Sistema operativo
+.DS_Store
+Thumbs.db
+ehthumbs.db
+
+# Logs y bases de datos locales
+*.log
+local_cache/
+.pytest_cache/
+
+# Entorno Docker
+.env
+moodle_data/
+moodle_db_data/
+neurolearn_db_data/

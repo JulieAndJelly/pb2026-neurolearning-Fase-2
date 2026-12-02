@@ -1,0 +1,951 @@
+================================================================================
+NEUROLEARN - BACKLOG FUNCIONAL DEL PLUGIN mod_neurolearn
+PLANIFICABLE PARA ORQUESTADOR (waves, dependencias, gates, rollback)
+================================================================================
+Proyecto   : NeuroLearn - PoliByte Innovation Challenge 2026
+Componente : mod_neurolearn (Moodle) + API FastAPI + PostgreSQL analitico
+Base       : repositorio pb2026-neurolearning-main + NOVEDADES.txt (14 errores
+             reportados por el equipo + 5 detalles menores)
+Fecha      : 2026-12-01
+Objetivo   : llevar el plugin del estado actual a "funcional segun la
+             documentacion del repositorio" (matriz F1-F8 y RNF01-RNF05),
+             en tareas pequenas, paralelizables y verificables.
+================================================================================
+
+
+0. COMO LEER ESTE DOCUMENTO
+--------------------------------------------------------------------------------
+Este backlog NO es una lista de deseos: cada tarea nace de una brecha entre lo
+que el repositorio promete y lo que el codigo hace. Cada tarea tiene:
+
+  - ID estable (NL-xxx) y prioridad (P0/P1/P2).
+  - Ola (W0..W5) y grupo paralelo (G1..G6).
+  - Estimacion en dias de un desarrollador.
+  - Dependencias explicitas (para que un orquestador pueda ordenar).
+  - Archivos que toca.
+  - Accion concreta.
+  - Criterio de aceptacion verificable.
+  - Verificacion (comando o prueba).
+  - Rollback.
+
+Regla: una tarea = una rama = un PR = un cambio desplegable. Si una tarea
+supera 3 dias, se divide. Ninguna tarea se marca DONE sin su verificacion.
+
+Entrada usada: NOVEDADES.txt (documentacion de errores del equipo). Cada error
+de ese archivo esta mapeado a una o mas tareas de este backlog (seccion 7).
+
+
+1. PUNTO DE PARTIDA (ANALISIS DEL REPOSITORIO)
+--------------------------------------------------------------------------------
+1.1 Inventario revisado
+  - Plugin: 22 archivos en src/moodle-plugin/mod_neurolearn
+      version.php, lib.php, mod_form.php, view.php, report.php, settings.php,
+      db/{access,install,services,upgrade}.php, classes/{api_client,observer}.php,
+      classes/event/course_module_viewed.php, lang/{en,es}/neurolearn.php,
+      amd/src/*.js (3), amd/build/*.min.js (3), pix/icon.svg
+  - API: 4 endpoints (/moodle/auth/token, /events/batch, /interventions/respond,
+      /analytics/activity/{id}) y 5 tablas (sesiones, eventos, attention_scores,
+      quizzes, intervenciones).
+  - Documentacion: 8 documentos en docs/ + README + NOVEDADES.txt.
+  - Pruebas: 1 suite (tests/test_fase_2_integration.py) que solo prueba la API,
+      NO toca Moodle ni el Gradebook.
+
+1.2 Matriz F1-F8: lo que el repositorio promete vs lo que existe
+  F1 Ciclo de vida de actividad .......... PARCIAL
+     Formulario y vista funcionan; faltan index.php, backup/restore,
+     reset de curso, completion y migraciones reales.
+  F2 SSO / Handshake ..................... PARCIAL
+     HMAC + JWT funciona; nonce no se persiste, sesiones no se cierran,
+     secretos por defecto, sin revocacion.
+  F3 Visor de lectura .................... OK
+     view.php responde 200, contenido y boton de fin existen.
+  F4 Tracker AMD ......................... PARCIAL
+     Batching 5s OK; se pierde el ultimo lote, cola solo en memoria,
+     sin soporte tactil/teclado, umbral ignorado, payload sin limite.
+  F5 Clasificador ML .................... FUNCIONA
+     Modelo en RAM e inferencia OK; sin pipeline de entrenamiento
+     reproducible, sin calibracion, sin monitoreo de deriva.
+  F6 Active Recall (modal) .............. PARCIAL
+     Modal funciona; XSS por innerHTML, sin accesibilidad, sin banco de
+     preguntas por actividad, sin historial de intentos.
+  F7 Gradebook .......................... NO EXISTE
+     neurolearn_save_student_grade() nunca se invoca; 0 filas en
+     mdl_neurolearn_grades y 0 en mdl_grade_grades.
+  F8 Dashboard docente .................. PARCIAL
+     Dibuja una serie inventada si no hay datos; endpoint publico sin auth;
+     timeline limitada a 50 puntos con etiquetas falsas (0s, 5s, 10s...).
+
+1.3 Matriz de requisitos no funcionales (RNF)
+  RNF01 Latencia API < 200 ms ....... medido, pero sin SLO ni monitoreo;
+                                     la inferencia es bloqueante en el event loop.
+  RNF02 1 request/5s por alumno ..... CUMPLE (batching en event_tracker.js).
+  RNF03 Aislamiento BD Moodle ....... CUMPLE (BD analitica separada).
+  RNF04 Coding style / PHPUnit ...... PARCIAL (estilos inline, sin PHPUnit).
+  RNF05 Privacidad GDPR/LOPDP ....... NO CUMPLE (sin privacy provider, sin
+                                     retencion, coordenadas x/y crudas).
+
+1.4 Brechas criticas (resumen)
+  B1  Backup/restore declarado y no implementado -> rompe backup y borrado.
+  B2  Gradebook desconectado -> la propuesta de valor F7 no ocurre.
+  B3  Privacy API ausente -> no apto para produccion institucional.
+  B4  Endpoints sin control de pertenencia -> cualquiera con un JWT puede
+      inyectar eventos en otra sesion y responder intervenciones ajenas.
+  B5  /analytics publico -> fuga de datos de atencion por activity_id.
+  B6  Sesiones de analitica eternas -> mezcla de dias, metricas infladas.
+  B7  Dashboard con datos ficticios -> riesgo de integridad academica.
+  B8  Sin migraciones (create_all) y sin backup de la BD analitica.
+  B9  Documentacion sobreestima el estado (README/backlog dicen "completado").
+  B10 Sin retencion ni particionado -> el volumen de eventos es inviable.
+
+
+2. CONTRATO PARA EL ORQUESTADOR
+--------------------------------------------------------------------------------
+2.1 Formato de tarea (todas las tareas de la seccion 3 lo respetan)
+  [ID] Titulo (Prioridad, Ola, Estimacion, Depende: ..., Grupo: ...)
+    Archivos : rutas separadas por coma
+    Accion   : que se hace
+    Acepta   : condicion(es) verificables
+    Verifica : comando o prueba
+  Si una tarea necesita mas detalle, se agrega "Nota:" debajo.
+
+2.2 Estados
+  TODO -> READY -> IN_PROGRESS -> REVIEW -> DONE
+  BLOCKED se usa solo con causa externa documentada (credencial, decision,
+  ventana de mantenimiento). Nunca se deja una tarea BLOCKED sin dueno.
+
+2.3 Puertas (gates) entre olas
+  G0 -> G1 : build reproducible, CI verde, secretos fuera del repo.
+  G1 -> G2 : backup/restore y borrado funcionan; eventos se registran;
+             privacy provider aprobado por el responsable de datos.
+  G2 -> G3 : una sesion de estudiante genera nota en mdl_grade_grades y el
+             dashboard muestra datos reales (sin fallback).
+  G3 -> G4 : pruebas de carga 500/2.000 usuarios dentro de SLO; sin fugas
+             de autorizacion (pruebas negativas).
+  G4 -> G5 : DPIA aprobado, retencion activa, modelo documentado (model card).
+  G5 -> PROD: piloto en 1 curso, rollback probado, runbook firmado.
+
+2.4 Reglas de paralelizacion
+  G1 Moodle lifecycle : NL-010..017 (no tocar NL-020..026 a la vez).
+  G2 Gradebook        : NL-020..026 (depende de G1 para eventos/reset).
+  G3 API security     : NL-050..056 (paralelo a G2, sin tocar el mismo archivo).
+  G4 Datos/analitica  : NL-030..037, NL-040..045, NL-060..064.
+  G5 Escala/ops       : NL-070..076, NL-080..085.
+  G6 ML/docs          : NL-090..094, NL-100..105.
+  Regla: dos tareas del mismo grupo pueden ir en paralelo solo si no comparten
+  archivos; si comparten, se serializan por ID.
+
+2.5 Convenciones
+  - Rama: feat/NL-xxx-descripcion-corta
+  - Commit: "NL-xxx: <verbo> <objeto>"
+  - Cada PR incluye: prueba nueva o actualizada, evidencia de ejecucion,
+    nota de rollback y actualizacion de docs si cambia comportamiento.
+  - Feature flags (por si hay que apagar en produccion):
+      neurolearn_enable_grade_sync (default 0 hasta NL-021)
+      neurolearn_enable_backup     (default 0 hasta NL-010)
+      neurolearn_enable_analytics_auth (default 1 desde NL-052)
+      neurolearn_retention_days_raw (default 30)
+      neurolearn_retention_days_scores (default 730)
+
+
+3. BACKLOG POR EPICAS
+================================================================================
+
+E0 - GOBIERNO, CALIDAD Y EMPAQUETADO
+--------------------------------------------------------------------------------
+
+[NL-001] Verdad documental: alinear README/backlog con el codigo
+  P0 | W0 | 1 d | Depende: — | Grupo: G6
+  Archivos: README.md, docs/backlog_fase_2.txt, docs/auditoria_mod_neurolearn_fase_2.md
+  Accion: corregir afirmaciones no sustentadas: PI-03 "sincronizacion validada en
+    mdl_grade_grades", "Chart.js" (es Canvas), "localStorage" (es memoria),
+    "microquices contextualizados" (son 4 preguntas globales), "100% GDPR".
+  Acepta: cada afirmacion del README tiene evidencia reproducible o se marca
+    como "roadmap"; el jurado no encuentra una promesa incumplida sin aviso.
+  Verifica: revision cruzada README vs codigo; grep de "grade_grades" en la suite.
+
+[NL-002] CI obligatorio (PHP + JS + Python + ZIP)
+  P0 | W0 | 2 d | Depende: NL-001 | Grupo: G6
+  Archivos: .github/workflows/ci.yml (nuevo), composer.json/phpcs, package.json
+  Accion: jobs: php -l, moodle codechecker, phpunit del plugin, eslint/terser,
+    pytest, validacion del ZIP con el validador oficial de Moodle.
+  Acepta: PR sin CI verde no se mergea; el ZIP se publica como artefacto.
+  Verifica: pipeline corriendo en un PR de prueba.
+
+[NL-003] Empaquetado unico y reproducible con permisos POSIX
+  P0 | W0 | 1 d | Depende: — | Grupo: G6
+  Archivos: src/scripts/package_plugin.py, docs/generar_zip_plugin.py
+  Accion: unificar en un solo script; forzar external_attr 0644; verificar raiz
+    unica "neurolearn" o "mod_neurolearn" aceptada por Moodle; comprobar lectura.
+  Acepta: zipinfo muestra -rw-r--r--; validador oficial = VALIDO; script falla
+    si un archivo queda sin lectura.
+  Verifica: python docs/generar_zip_plugin.py + zipinfo -l + validador.
+
+[NL-004] Configuracion por entorno y gestion de secretos
+  P0 | W0 | 1 d | Depende: — | Grupo: G6
+  Archivos: .env.example, docker-compose.yml, settings.php, config.py
+  Accion: separar dev/staging/prod; prohibir secretos por defecto en prod
+    (fail-fast si el valor es el de ejemplo); documentar rotacion de HMAC/JWT;
+    quitar puerto 5440 publicado en produccion.
+  Acepta: arranque en prod falla si MOODLE_NEUROLEARN_SECRET_KEY o
+    JWT_SECRET_KEY son los valores de ejemplo.
+  Verifica: test de arranque con valores por defecto (debe fallar) y con
+    valores propios (debe arrancar).
+
+
+E1 - CICLO DE VIDA MOODLE Y CUMPLIMIENTO (P0)
+--------------------------------------------------------------------------------
+
+[NL-010] Backup/restore Moodle2
+  P0 | W0 | 2-5 d | Depende: — | Grupo: G1
+  Archivos: lib.php, backup/moodle2/backup_neurolearn_activity_task.class.php,
+    backup_neurolearn_stepslib.php, restore_neurolearn_activity_task.class.php,
+    restore_neurolearn_stepslib.php, tests/backup_test.php
+  Accion: implementar las 4 clases (tabla neurolearn + campos); parche inmediato
+    FEATURE_BACKUP_MOODLE2=false para desbloquear backup y borrado mientras tanto.
+  Acepta: backup_controller del curso termina sin excepcion; course_delete_module
+    borra con papelera activa; restore crea la instancia con su lectura.
+  Verifica: script PHP backup_controller + course_delete_module + SQL.
+  Rollback: revertir lib.php/version.php y restaurar ZIP anterior.
+
+[NL-011] index.php del modulo
+  P1 | W1 | 0.5 d | Depende: — | Grupo: G1
+  Archivos: index.php (nuevo)
+  Accion: listado estandar de actividades NeuroLearn del curso con require_login,
+    contexto, tabla y enlaces a view.php.
+  Acepta: GET /mod/neurolearn/index.php?id=2 devuelve 200 y lista la actividad.
+  Verifica: curl / HTTP 200 + contenido.
+
+[NL-012] Eventos Moodle: trigger() y observers
+  P1 | W1 | 0.5 d | Depende: — | Grupo: G1
+  Archivos: view.php, db/events.php (nuevo), classes/observer.php
+  Accion: agregar $event->trigger() despues de require_capability; registrar
+    observer de course_module_viewed (o eliminar observer si no se usa); agregar
+    eventos propios session_completed e intervention_responded.
+  Acepta: mdl_logstore_standard_log registra la visita con component=mod_neurolearn.
+  Verifica: SQL count > 0 tras una visita.
+
+[NL-013] Privacy API (GDPR/LOPDP)
+  P0 | W1 | 2-3 d | Depende: NL-012 | Grupo: G1
+  Archivos: classes/privacy/provider.php (nuevo), lang/*, tests/privacy_test.php
+  Accion: implementar get_metadata, get_contexts_for_userid, export_user_data,
+    delete_data_for_user y delete_data_for_all_users_in_context para
+    neurolearn_grades; documentar que la BD analitica se trata aparte (DPA).
+  Acepta: component_is_compliant('mod_neurolearn') === true; export/delete
+    incluyen y borran las filas del usuario.
+  Verifica: script CLI de core_privacy\manager + prueba de export/delete.
+
+[NL-014] reset_userdata
+  P1 | W1 | 1 d | Depende: NL-013 | Grupo: G1
+  Archivos: lib.php
+  Accion: borrar neurolearn_grades del curso y resetear grade items; devolver
+    $status con el resultado.
+  Acepta: el modulo aparece en course/reset.php (sin "unsupported") y las filas
+    desaparecen tras ejecutar el reset.
+  Verifica: GET reset.php + SQL antes/despues.
+
+[NL-015] Completion tracking
+  P1 | W1 | 1-2 d | Depende: NL-012 | Grupo: G1
+  Archivos: lib.php, view.php, db/install.xml (si aplica)
+  Accion: FEATURE_COMPLETION_TRACKS_VIEWS + completion custom al finalizar
+    lectura (marcar cm completado) y, si se define, completion por nota.
+  Acepta: el curso puede exigir la actividad para completar; el estado cambia
+    al pulsar "Finalizar lectura".
+  Verifica: mdl_course_modules_completion + UI de completion.
+
+[NL-016] Limpieza de capacidades y features muertas
+  P2 | W1 | 0.5 d | Depende: — | Grupo: G1
+  Archivos: lib.php, db/access.php
+  Accion: quitar FEATURE_GRADE_OUTCOMES si no se implementa; usar o eliminar
+    mod/neurolearn:manage; mover estilos inline a styles.css.
+  Acepta: no quedan capabilities ni features declaradas sin uso; styles.css
+    existe y view/report no usan style="" masivo.
+  Verifica: grep de FEATURE_* y de ":manage"; codechecker.
+
+[NL-017] PHPUnit del plugin + upgrade.php real
+  P1 | W1 | 2 d | Depende: NL-010..016 | Grupo: G1
+  Archivos: tests/*.php, db/upgrade.php
+  Accion: pruebas de add/update/delete instance, grade item, reset, backup;
+    implementar upgrade savepoints para futuros cambios de esquema.
+  Acepta: phpunit del plugin verde; upgrade desde version anterior sin warnings.
+  Verifica: vendor/bin/phpunit mod/neurolearn/tests.
+
+
+E2 - SINCRONIZACION CON GRADEBOOK (P0)
+--------------------------------------------------------------------------------
+
+[NL-020] Definir el modelo de calificacion
+  P0 | W1 | 1 d | Depende: NL-001 | Grupo: G2
+  Archivos: docs/diseno_calificacion.txt (nuevo), lib.php, report.php
+  Accion: documentar formula (p. ej. 70% microquices + 30% completion; la
+    atencion NO se usa para la nota), redondeo, nota minima, que pasa si no
+    hay sesion, y uso de grademax configurable (no /100 fijo).
+  Acepta: formula aprobada por el equipo docente; report.php usa grademax.
+  Verifica: revision de diseno + prueba con actividad de grademax=80.
+
+[NL-021] Endpoint de finalizacion de sesion (servidor)
+  P0 | W1 | 2-3 d | Depende: NL-020, NL-050 | Grupo: G2
+  Archivos: ajax.php (nuevo) o classes/external/finalize_session.php,
+    db/services.php, lib.php
+  Accion: recibir cmid/session/final stats; validar sesskey, capability,
+    pertenencia de la sesion al usuario y al cm; calcular nota en servidor
+    (nunca confiar en el cliente); idempotente por session_id.
+  Acepta: doble POST no duplica; usuario ajeno recibe 403; nota calculada en
+    servidor y persistida.
+  Verifica: curl con sesskey valido/invalido/ajeno + SQL.
+
+[NL-022] Persistir nota y sincronizar Gradebook
+  P0 | W1 | 1-2 d | Depende: NL-021 | Grupo: G2
+  Archivos: lib.php (neurolearn_save_student_grade/update_grades)
+  Accion: llamar a neurolearn_save_student_grade() desde el endpoint; ejecutar
+    neurolearn_update_grades($neurolearn, $userid); respetar overrides/locks.
+  Acepta: mdl_neurolearn_grades y mdl_grade_grades tienen filas; un override
+    manual del profesor no se pisa.
+  Verifica: SQL count > 0 + prueba de override.
+
+[NL-023] Llamada desde el tracker al finalizar
+  P0 | W1 | 1 d | Depende: NL-021 | Grupo: G2
+  Archivos: amd/src/event_tracker.js, amd/build/event_tracker.min.js
+  Accion: finishSession() -> flush final (ver NL-030) -> POST a Moodle con
+    sesskey -> mostrar "guardado" solo si Moodle responde OK; si falla,
+    reintentar y avisar.
+  Acepta: pulsar finalizar crea filas en Moodle y el mensaje es veraz.
+  Verifica: navegacion real + SQL; prueba de API caida (no debe mentir).
+
+[NL-024] Recálculo y tareas ad-hoc
+  P1 | W2 | 1-2 d | Depende: NL-022 | Grupo: G2
+  Archivos: classes/task/regrade.php, db/tasks.php
+  Accion: tarea programada para recalcular notas si cambia la formula o se
+    recuperan sesiones; batch por curso.
+  Acepta: ejecutar la tarea recalcula sin bloquear la UI.
+  Verifica: admin/cli/adhoc_task.php + comparacion de notas.
+
+[NL-025] Mostrar nota con grademax correcto
+  P1 | W2 | 0.5 d | Depende: NL-020 | Grupo: G2
+  Archivos: report.php
+  Accion: reemplazar "nota / 100" por el grademax del grade item; formatear
+    segun locale.
+  Acepta: actividad con grademax=80 muestra "64.00 / 80", no "/100".
+  Verifica: prueba con actividad grademax 80.
+
+[NL-026] Pruebas de aceptacion del Gradebook
+  P0 | W1 | 1 d | Depende: NL-022, NL-023 | Grupo: G2
+  Archivos: tests/gradebook_test.php, tests/test_fase_2_integration.py
+  Accion: prueba end-to-end que incluye Moodle (no solo API): sesion -> nota
+    -> gradebook -> dashboard.
+  Acepta: la suite falla si la nota no llega a mdl_grade_grades.
+  Verifica: ejecucion en CI con Moodle de pruebas.
+
+
+E3 - INTEGRIDAD DE EVENTOS Y DASHBOARD (P0/P1)
+--------------------------------------------------------------------------------
+
+[NL-030] No perder el ultimo lote
+  P0 | W0 | 0.5 d | Depende: — | Grupo: G4
+  Archivos: amd/src/event_tracker.js + build
+  Accion: dispatchBatch(force) y orden correcto en finishSession; cerrar
+    sesion en backend (NL-057).
+  Acepta: al finalizar, la API recibe el ultimo lote (log/DB).
+  Verifica: prueba con red normal y con corte.
+
+[NL-031] Eliminar la serie ficticia del grafico
+  P0 | W0 | 0.5 d | Depende: — | Grupo: G4
+  Archivos: amd/src/dashboard_widget.js + build
+  Accion: si no hay datos, dibujar estado vacio "Aun no hay datos"; nunca
+    inventar puntos.
+  Acepta: con 0 sesiones el canvas no muestra curva.
+  Verifica: actividad sin sesiones + captura/inspeccion.
+
+[NL-032] Timeline real, agregada y paginada
+  P1 | W2 | 2-3 d | Depende: NL-060 | Grupo: G4
+  Archivos: analytics.py, moodle_schemas.py, report.php, dashboard_widget.js
+  Accion: agregar por minuto/ventana, etiquetas con hora real (no idx*5s),
+    filtrar por actividad/curso/grupo, limitar y paginar, permitir vista por
+    estudiante y por cohorte.
+  Acepta: 2.000 puntos se reducen a <=200 sin perder la forma; la etiqueta
+    coincide con la hora del evento.
+  Verifica: datos sembrados + comparacion de conteos y etiquetas.
+
+[NL-033] Modo degradado si la API no responde
+  P1 | W1 | 1 d | Depende: NL-030 | Grupo: G4
+  Archivos: view.php, event_tracker.js, lang/*
+  Accion: si el handshake falla, mostrar banner "monitoreo no disponible" y
+    no afirmar que se guardo; reintentar con backoff; limitar la cola offline
+    (maximo N eventos / bytes) y persistir en localStorage si se promete.
+  Acepta: con API caida, el alumno ve el estado real; no crece memoria sin limite.
+  Verifica: apagar API + navegar + revisar consola/almacenamiento.
+
+[NL-034] XSS y accesibilidad del modal
+  P0 | W1 | 1-2 d | Depende: — | Grupo: G4
+  Archivos: active_recall_modal.js + build
+  Accion: escapar/construir con textContent; focus trap, ARIA, Escape,
+    navegacion por teclado, contraste; no usar alert(); soportar tactil.
+  Acepta: pregunta con <img onerror> se muestra como texto; se puede responder
+    solo con teclado; axe sin errores criticos.
+  Verifica: prueba XSS + auditoria axe/Lighthouse.
+
+[NL-035] Conectar umbral y tiempo minimo de lectura
+  P1 | W1 | 1-2 d | Depende: NL-020 | Grupo: G4
+  Archivos: view.php, event_tracker.js, events.py, neuro_engine.py, mod_form.php
+  Accion: enviar attention_threshold y min_reading_time en el payload; validar
+    en backend; aplicar en evaluate_intervention_trigger; o eliminar los campos.
+  Acepta: cambiar el umbral en el formulario cambia el disparo del modal;
+    el tiempo minimo condiciona la finalizacion/nota.
+  Verifica: dos actividades con umbrales distintos + mismo patron de eventos.
+
+[NL-036] Historial de intentos y no sobreescribir
+  P2 | W2 | 1-2 d | Depende: NL-040 | Grupo: G4
+  Archivos: install.xml, lib.php, report.php
+  Accion: tabla de intentos (o sesiones) por usuario/actividad; conservar
+    historial; la nota usa el mejor/ultimo intento segun diseno.
+  Acepta: dos sesiones del mismo alumno quedan registradas; el reporte muestra
+    la ultima y el historico.
+  Verifica: dos sesiones + SQL.
+
+
+E4 - BANCO DE PREGUNTAS Y PEDAGOGIA (P1)
+--------------------------------------------------------------------------------
+
+[NL-040] Banco de microquices por actividad
+  P1 | W2 | 2-3 d | Depende: NL-017 | Grupo: G4
+  Archivos: db/install.xml, db/upgrade.php, classes/quiz_repository.php,
+    mod_form.php, report.php
+  Accion: tabla neurolearn_quizzes (activity, pregunta, opciones, correcta,
+    dificultad, tema, explicacion) o uso de la categoria del Question Bank;
+    CRUD para el docente.
+  Acepta: cada actividad tiene sus propias preguntas; no se comparten las 4
+    preguntas globales del seed.
+  Verifica: crear dos actividades con preguntas distintas + inspeccion del modal.
+
+[NL-041] Seleccion pedagogica y anti-repeticion
+  P1 | W2 | 1-2 d | Depende: NL-040 | Grupo: G4
+  Accion: elegir por dificultad/tema, evitar repetidas en la sesion, maximo de
+    intervenciones por sesion, cooldown configurable por actividad.
+  Acepta: una sesion no repite pregunta hasta agotar el banco; el cooldown
+    respeta el valor de la actividad.
+  Verifica: prueba con banco de 3 preguntas y 5 disparos.
+
+[NL-042] Importacion/exportacion de preguntas
+  P2 | W2 | 1-2 d | Depende: NL-040 | Grupo: G4
+  Accion: CSV/JSON con validacion; opcion de importar desde el Question Bank.
+  Acepta: importar 20 preguntas y verlas en el modal.
+  Verifica: archivo de prueba + conteo.
+
+[NL-043] UX del modal y no-bloqueo real
+  P2 | W2 | 1 d | Depende: NL-034 | Grupo: G4
+  Accion: permitir posponer/ignorar con registro, no perder la respuesta si
+    falla la red, tiempo maximo, no revelar la respuesta correcta si el docente
+    lo desactiva.
+  Acepta: el estudiante puede continuar; la intervencion queda "ignorada" y
+    auditada.
+  Verifica: prueba de flujo + SQL de estado.
+
+[NL-044] No calificar la atencion como criterio de aprobacion
+  P0 | W1 | 0.5 d (decision) | Depende: NL-020 | Grupo: G6
+  Accion: decision documentada: la atencion es formativa/dashboard; la nota
+    se basa en microquices y completion. Si se insiste en ponderar atencion,
+    exigir validacion psicometrica y consentimiento.
+  Acepta: documento de diseno firmado; la formula no usa atencion o usa un
+    peso justificado y aprobado.
+  Verifica: revision de la formula y de la documentacion.
+
+
+E5 - SEGURIDAD Y CORRECCION DE LA API (P0)
+--------------------------------------------------------------------------------
+
+[NL-050] Vincular JWT con la sesion y el usuario (authz)
+  P0 | W0 | 1 d | Depende: — | Grupo: G3
+  Archivos: events.py, interventions.py, security.py
+  Accion: en /events/batch validar payload.session_id == token.session_id,
+    user_id/activity_id/course_id == claims; en /respond validar que la
+    intervencion pertenece a la sesion del token.
+  Acepta: token de A no puede escribir/responder en sesion de B (403).
+  Verifica: pruebas negativas con dos tokens.
+
+[NL-051] Autenticar el endpoint de analitica
+  P0 | W0 | 1 d | Depende: NL-050 | Grupo: G3
+  Archivos: analytics.py, security.py, report.php, api_client.php
+  Accion: exigir token de docente/analitica firmado por Moodle (o JWT con rol
+    teacher); scope por curso/actividad; no exponer por activity_id suelto.
+  Acepta: GET sin token -> 401; con token de otra actividad -> 403.
+  Verifica: curl sin/con token.
+
+[NL-052] Anti-replay con nonce persistido
+  P1 | W1 | 1 d | Depende: — | Grupo: G3
+  Archivos: security.py, models, redis o tabla
+  Accion: guardar nonce con TTL 300s y rechazar repetidos; tolerancia de reloj
+    acotada; documentar.
+  Acepta: el mismo handshake dos veces -> 401 la segunda.
+  Verifica: reenvio del mismo payload.
+
+[NL-053] Limites, validacion y rate limiting
+  P1 | W1 | 1-2 d | Depende: NL-050 | Grupo: G3
+  Archivos: events.py, schemas, middleware
+  Accion: maximo de eventos por lote, maximo bytes, tipos permitidos, rate
+    limit por usuario/sesion/IP, timeouts.
+  Acepta: lote de 10.000 eventos -> 413/422; rafaga > N/s -> 429.
+  Verifica: pruebas de carga negativas.
+
+[NL-054] Secretos, TLS y rotacion
+  P0 | W0 | 1 d | Depende: NL-004 | Grupo: G3
+  Archivos: settings.php, api_client.php, config.py, docker-compose.yml
+  Accion: eliminar defaults; verificar TLS en cURL interno (CA configurable);
+    separar HMAC y JWT; documentar rotacion sin downtime.
+  Acepta: prod no arranca con secretos de ejemplo; cURL falla si el cert no
+    es confiable (y se puede configurar CA).
+  Verifica: pruebas de arranque y conexion TLS.
+
+[NL-055] Ciclo de vida de la sesion
+  P1 | W1 | 1-2 d | Depende: NL-021 | Grupo: G3
+  Archivos: moodle_auth.py, models, tareas
+  Accion: cerrar sesion en finish (fecha_fin, estado=completada); expirar
+    sesiones inactivas; una sesion nueva por intento/dia; no reutilizar una
+    sesion de hace semanas.
+  Acepta: dos visitas en dias distintos generan sesiones distintas; el
+    dashboard no mezcla timeline de dias.
+  Verifica: SQL de sesiones + comparacion de timeline.
+
+[NL-056] CORS y CSP documentados y probados
+  P1 | W1 | 0.5 d | Depende: NL-054 | Grupo: G3
+  Accion: allowlist desde entorno; probar preflight; documentar CSP de Moodle
+    (connect-src) y HTTPS; mixed content.
+  Acepta: origen no permitido -> bloqueado; origen institucional -> OK.
+  Verifica: curl OPTIONS + navegador.
+
+
+E6 - DATOS, RETENCION Y MIGRACIONES (P1)
+--------------------------------------------------------------------------------
+
+[NL-060] Multi-tenant / site_id
+  P1 | W2 | 1-2 d | Depende: NL-017 | Grupo: G4
+  Archivos: models, migrations, moodle_auth, events, analytics
+  Accion: agregar site_id (o moodle_url_hash) a sesiones/eventos/scores; el
+    handshake lo incluye; filtros por sitio.
+  Acepta: dos Moodle distintos con la misma activity_id no se mezclan.
+  Verifica: sembrar dos sitios con id=1 y consultar.
+
+[NL-061] UTC en todo el pipeline
+  P1 | W1 | 1 d | Depende: — | Grupo: G4
+  Archivos: events.py, analytics.py, models
+  Accion: guardar timestamps UTC (fromtimestamp(..., tz=UTC)); mostrar local
+    solo en la UI.
+  Acepta: un evento de las 10:00 local se muestra a las 10:00 y se almacena
+    en UTC correcto.
+  Verifica: comparacion BD vs UI con zona horaria conocida.
+
+[NL-062] Retencion y particionado
+  P1 | W2 | 2-3 d | Depende: NL-060 | Grupo: G4
+  Archivos: migrations, tareas programadas
+  Accion: raw events 7-30 dias; scores 1-2 anos; agregados permanentes;
+    particion mensual o TimescaleDB; job de purga con metrica.
+  Acepta: la purga corre y el storage se estabiliza; no se pierden agregados.
+  Verifica: simular 90 dias + medir tamano antes/despues.
+
+[NL-063] Minimizacion de datos
+  P1 | W2 | 1 d | Depende: NL-013 | Grupo: G4
+  Accion: dejar de guardar x/y crudos; guardar solo deltas/agregados;
+    documentar base legal y aviso de privacidad.
+  Acepta: la tabla eventos no contiene coordenadas absolutas; el aviso existe.
+  Verifica: inspeccion de payload y de la tabla.
+
+[NL-064] Derechos del titular en la BD analitica
+  P2 | W3 | 2 d | Depende: NL-062 | Grupo: G4
+  Accion: endpoint interno de export/delete por user_id, auditado; runbook
+    para solicitudes; coordinacion con Moodle privacy.
+  Acepta: solicitud de borrado elimina/anonimiza en plazo definido.
+  Verifica: prueba con usuario de test.
+
+[NL-065] Migraciones con Alembic
+  P1 | W1 | 1-2 d | Depende: NL-060 | Grupo: G4
+  Accion: reemplazar create_all por migraciones versionadas; baseline y
+    upgrade/downgrade probados.
+  Acepta: una BD vacia y una existente llegan al mismo esquema.
+  Verifica: alembic upgrade head + downgrade + inspeccion.
+
+[NL-066] Backup/restore de la BD analitica
+  P1 | W2 | 1 d | Depende: NL-065 | Grupo: G4
+  Accion: pg_dump programado, retencion, prueba de restauracion; RPO/RTO.
+  Acepta: restore en un entorno limpio reproduce los datos.
+  Verifica: simulacro documentado.
+
+
+E7 - ESCALABILIDAD Y RENDIMIENTO (P1)
+--------------------------------------------------------------------------------
+
+[NL-070] Pruebas de carga con escenarios reales
+  P1 | W3 | 2-3 d | Depende: NL-053, NL-065 | Grupo: G5
+  Archivos: tests/load/locustfile.py (nuevo)
+  Accion: 500, 2.000 y 10.000 usuarios concurrentes; medir rps, p95/p99,
+    errores, CPU, DB; comparar con SLO.
+  Acepta: informe con cuello de botella identificado y capacidad maxima.
+  Verifica: ejecucion reproducible + graficas.
+
+[NL-071] Reducir consultas por lote y cachear
+  P1 | W3 | 2 d | Depende: NL-070 | Grupo: G5
+  Archivos: neuro_engine.py, events.py
+  Accion: cachear banco de preguntas y estado de sesion/cooldown en Redis o
+    memoria; eliminar SELECTs repetidos por batch.
+  Acepta: consultas por batch bajan de ~6 a <=3; p95 mejora.
+  Verifica: EXPLAIN/contadores + prueba de carga.
+
+[NL-072] Escritura por ventanas y muestreo
+  P1 | W3 | 2-3 d | Depende: NL-062 | Grupo: G5
+  Accion: guardar siempre el score por ventana; muestrear eventos crudos
+    (p. ej. 1 de cada N) o agregarlos; cola asincrona si hace falta.
+  Acepta: mismo insight pedagogico con 80% menos filas.
+  Verifica: comparacion de storage e inferencia.
+
+[NL-073] Pooling y arquitectura de conexiones
+  P1 | W3 | 1-2 d | Depende: NL-070 | Grupo: G5
+  Archivos: database.py, docker-compose/prod
+  Accion: PgBouncer, formula de pool por worker, limites de Postgres; separar
+    lectura de analitica si crece.
+  Acepta: con N workers no se excede max_connections; sin errores de pool.
+  Verifica: prueba de carga + pg_stat_activity.
+
+[NL-074] Escalado horizontal de la API
+  P1 | W3 | 1-2 d | Depende: NL-073 | Grupo: G5
+  Accion: workers/procesos, readiness/liveness, modelo en RAM por worker,
+    inferencia fuera del event loop (threadpool/proceso) para no bloquear.
+  Acepta: la API escala a X rps con latencia estable; el event loop no se bloquea.
+  Verifica: benchmark antes/despues + CPU.
+
+[NL-075] Backpressure y reintentos del cliente
+  P2 | W3 | 1 d | Depende: NL-033 | Grupo: G5
+  Accion: tope de cola, backoff exponencial con jitter, descarte auditado,
+    no reintentar indefinidamente.
+  Acepta: tras 10 min sin red, el cliente no consume memoria sin control.
+  Verifica: prueba de red intermitente.
+
+[NL-076] Proxies, HTTPS y compresion
+  P2 | W3 | 1 d | Depende: NL-056 | Grupo: G5
+  Accion: reverse proxy (Nginx/Traefik), HTTP/2, gzip, limites de body,
+    timeouts; documentar.
+  Acepta: HTTPS extremo a extremo; sin mixed content.
+  Verifica: SSL Labs / curl -I.
+
+
+E8 - OBSERVABILIDAD Y OPERACION (P1)
+--------------------------------------------------------------------------------
+
+[NL-080] Metricas Prometheus
+  P1 | W3 | 1-2 d | Depende: NL-070 | Grupo: G5
+  Accion: rps, latencia p50/p95/p99, errores, pool, cola, inferencia,
+    intervenciones/min; endpoint /metrics.
+  Acepta: dashboard con las metricas y alertas basicas.
+  Verifica: scrape + graficas.
+
+[NL-081] Logs estructurados sin PII
+  P1 | W3 | 1 d | Depende: NL-063 | Grupo: G5
+  Accion: JSON con request_id, user_hash, activity, latencia, resultado;
+    prohibido loguear coordenadas o respuestas completas.
+  Acepta: un incidente se puede rastrear sin exponer datos personales.
+  Verifica: revisar logs de una sesion.
+
+[NL-082] Alertas y SLO
+  P1 | W4 | 1 d | Depende: NL-080 | Grupo: G5
+  Accion: definir SLO (p95 < 300 ms, error < 1%, disponibilidad 99.5%),
+    alertas a on-call; runbook.
+  Acepta: alerta de prueba dispara y llega al canal.
+  Verifica: simulacion de fallo.
+
+[NL-083] Health/readiness real
+  P1 | W3 | 0.5 d | Depende: NL-065 | Grupo: G5
+  Accion: /health verifica DB y modelo; readiness para balanceador; Docker
+    healthcheck de la API.
+  Acepta: DB caida -> readiness falla, no se envian usuarios.
+  Verifica: apagar DB + curl.
+
+[NL-084] Backup/DR integral
+  P1 | W3 | 1-2 d | Depende: NL-066 | Grupo: G5
+  Accion: backups de Moodle DB, moodledata, BD analitica y ZIP; RPO/RTO;
+    simulacro trimestral.
+  Acepta: restore completo en < RTO documentado.
+  Verifica: simulacro cronometrado.
+
+[NL-085] Runbooks
+  P1 | W4 | 1 d | Depende: NL-084 | Grupo: G5
+  Accion: instalacion, upgrade de Moodle/plugin, rotacion de claves, incidente,
+    rollback, purga, migracion.
+  Acepta: una persona nueva ejecuta el runbook sin ayuda.
+  Verifica: prueba con un integrante.
+
+
+E9 - GOBERNANZA DEL MODELO ML (P2)
+--------------------------------------------------------------------------------
+
+[NL-090] Pipeline de entrenamiento reproducible + model card
+  P2 | W4 | 3-5 d | Depende: NL-001 | Grupo: G6
+  Accion: dataset (anonimizado), script de entrenamiento, validacion cruzada,
+    metricas, versionado del .pkl y model card (datos, sesgos, limites).
+  Acepta: se reproduce la metrica reportada (89.4% o la real) desde cero.
+  Verifica: ejecutar el pipeline en limpio.
+
+[NL-091] Equidad y accesibilidad del indicador
+  P2 | W4 | 2 d | Depende: NL-090 | Grupo: G6
+  Accion: probar con teclado, tactil, lector de pantalla, mobile; medir falsos
+    positivos; si el indicador penaliza discapacidad, no usarlo para nota.
+  Acepta: informe de equidad con casos y mitigaciones.
+  Verifica: pruebas con dispositivos/perfiles.
+
+[NL-092] Monitoreo de deriva y calibracion
+  P2 | W4 | 2 d | Depende: NL-090 | Grupo: G6
+  Accion: distribucion de scores, calibracion, fallback heuristico y alarma
+    si cambia el comportamiento.
+  Acepta: dashboard de deriva + umbral de alerta.
+  Verifica: simular cambio de distribucion.
+
+[NL-093] Explicabilidad para el docente
+  P2 | W4 | 1-2 d | Depende: NL-090 | Grupo: G6
+  Accion: mostrar por que se disparo (variables principales) sin exponer
+    datos sensibles; textos claros.
+  Acepta: el docente entiende el motivo de una intervencion.
+  Verifica: revision con un docente.
+
+[NL-094] Etica, consentimiento y aprobacion
+  P2 | W4 | 2 d | Depende: NL-013, NL-063 | Grupo: G6
+  Accion: aviso, consentimiento/opt-out, aprobacion del comite de etica,
+    DPIA; guion para estudiantes.
+  Acepta: documentos firmados antes del piloto.
+  Verifica: checklist legal.
+
+
+E10 - PRODUCTO, UX Y DOCUMENTACION (P2)
+--------------------------------------------------------------------------------
+
+[NL-100] Dashboard por estudiante, grupo y exportacion
+  P2 | W4 | 2-3 d | Depende: NL-032 | Grupo: G6
+  Accion: tabla por alumno (atencion, quizzes, nota, ultima sesion), filtros
+    por grupo, export CSV; no solo la curva de cohorte.
+  Acepta: el docente puede ver y exportar el detalle.
+  Verifica: datos de 3 estudiantes + CSV.
+
+[NL-101] Validacion de settings y formulario
+  P1 | W1 | 1 d | Depende: NL-004 | Grupo: G6
+  Accion: validar URLs, secreto minimo, batch interval (1000-30000 ms),
+    grademax, umbral; mensajes claros.
+  Acepta: valores invalidos no se guardan.
+  Verifica: pruebas de formulario.
+
+[NL-102] i18n y textos
+  P2 | W4 | 1 d | Depende: NL-001 | Grupo: G6
+  Accion: completar en/es para todo lo nuevo; revisar tono; no hardcodear
+    textos en PHP/JS.
+  Acepta: no quedan literales en la UI.
+  Verifica: grep de strings + revision.
+
+[NL-103] Guia de migracion para universidad
+  P1 | W4 | 1-2 d | Depende: NL-085 | Grupo: G6
+  Accion: matriz de compatibilidad (Moodle, PHP, PostgreSQL), requisitos,
+    instalacion, CSP/CORS, backup, rollback, tiempos de mantenimiento.
+  Acepta: TI de la universidad puede planificar con el documento.
+  Verifica: revision por un tercero.
+
+[NL-104] Seed/demo seguro
+  P2 | W4 | 0.5 d | Depende: NL-004 | Grupo: G6
+  Accion: seed idempotente, sin passwords por defecto en prod, datos de demo
+    marcados y borrables.
+  Acepta: ejecutar seed dos veces no duplica; en prod exige flag explicito.
+  Verifica: doble ejecucion + SQL.
+
+[NL-105] Paquete de evidencias para el jurado
+  P2 | W4 | 1 d | Depende: NL-026, NL-070 | Grupo: G6
+  Accion: capturas, salidas de pruebas, resultados de carga, DPIA, model card,
+    checklist de aceptacion; enlazar desde README.
+  Acepta: todo claim del README tiene evidencia enlazada.
+  Verifica: auditoria de enlaces y reproduccion.
+
+
+4. PLAN POR OLAS
+--------------------------------------------------------------------------------
+W0 - Estabilizacion (semana 1)
+  NL-001, NL-002, NL-003, NL-004, NL-010 (parche), NL-030, NL-031,
+  NL-050, NL-051, NL-054.
+  Gate G0: CI verde, ZIP valido, sin secretos por defecto, authz basica.
+
+W1 - Integracion Moodle (semanas 2-3)
+  NL-011..017, NL-020..023, NL-026, NL-033..035, NL-044, NL-052, NL-053,
+  NL-055, NL-056, NL-061, NL-065, NL-101.
+  Gate G1: backup/borrado OK, eventos OK, privacy OK, nota llega al Gradebook.
+
+W2 - Datos y pedagogia (semanas 3-5)
+  NL-024, NL-025, NL-032, NL-036, NL-040..043, NL-060, NL-062..064, NL-066.
+  Gate G2: dashboard real, banco por actividad, retencion, migraciones.
+
+W3 - Escala y operacion (semanas 5-7)
+  NL-070..076, NL-080, NL-081, NL-083, NL-084.
+  Gate G3: carga 2.000 usuarios dentro de SLO, sin fugas, backup/DR probado.
+
+W4 - Gobernanza y piloto (semanas 7-9)
+  NL-082, NL-085, NL-090..094, NL-100, NL-102..105.
+  Gate G4: DPIA/model card/listo para piloto.
+
+W5 - Piloto y estabilizacion (semanas 9-10)
+  Piloto en 1 curso, medicion, correcciones, go/no-go.
+  Gate G5: criterios de exito cumplidos y rollback probado.
+
+
+5. ESTIMACION Y EQUIPO
+--------------------------------------------------------------------------------
+  E0  4 tareas  ~5 d
+  E1  8 tareas  ~10-14 d
+  E2  6 tareas  ~8-11 d
+  E3  6 tareas  ~7-10 d
+  E4  5 tareas  ~7-10 d
+  E5  7 tareas  ~8-10 d
+  E6  7 tareas  ~10-13 d
+  E7  7 tareas  ~11-15 d
+  E8  6 tareas  ~7-9 d
+  E9  5 tareas  ~10-13 d
+  E10 6 tareas  ~7-9 d
+  TOTAL: ~90-120 dias-desarrollador.
+
+  Escenario realista:
+  - 2 desarrolladores + 1 QA + 1 docente de prueba: 8-10 semanas.
+  - 1 desarrollador: 5-6 meses (no recomendado para el concurso).
+  - Camino minimo para "demo funcional": W0 + W1 (aprox. 4 semanas) y dejar
+    W2-W4 como roadmap documentado.
+
+  Equipo minimo por rol:
+  - Backend Moodle/PHP: NL-010..017, NL-020..026, NL-101.
+  - Backend Python/DB: NL-050..056, NL-060..066, NL-070..076, NL-080..085.
+  - Frontend/AMD: NL-030..036, NL-040..043, NL-100.
+  - Datos/ML: NL-090..093.
+  - Legal/privacidad: NL-013, NL-063, NL-094.
+  - QA: NL-026, NL-070, NL-105.
+
+
+6. TRAZABILIDAD F1-F8 / RNF -> TAREAS
+--------------------------------------------------------------------------------
+  F1 Ciclo de vida ......... NL-010, NL-011, NL-012, NL-014, NL-015, NL-017
+  F2 SSO/Handshake ......... NL-004, NL-052, NL-054, NL-055, NL-056
+  F3 Visor ................. NL-015, NL-033, NL-034
+  F4 Tracker ............... NL-030, NL-033, NL-035, NL-075
+  F5 ML .................... NL-070, NL-071, NL-072, NL-090, NL-091, NL-092
+  F6 Active Recall ......... NL-034, NL-040, NL-041, NL-042, NL-043
+  F7 Gradebook ............. NL-020, NL-021, NL-022, NL-023, NL-024, NL-025, NL-026
+  F8 Dashboard ............. NL-031, NL-032, NL-051, NL-100
+  RNF01 Latencia ........... NL-070, NL-071, NL-074, NL-080, NL-082
+  RNF02 Batching ........... NL-030, NL-075
+  RNF03 Aislamiento BD ..... (ya cumple) NL-066, NL-072
+  RNF04 Coding style ....... NL-002, NL-016, NL-017
+  RNF05 Privacidad ......... NL-013, NL-052, NL-054, NL-063, NL-094
+
+  Errores de NOVEDADES.txt -> tareas
+  #1  subida ZIP ........... NL-003
+  #2  ZIP Windows .......... NL-003
+  #3  backup ............... NL-010
+  #4  borrado .............. NL-010
+  #5  gradebook ............ NL-020..026
+  #6  privacy .............. NL-013
+  #7  index.php ............ NL-011
+  #8  eventos .............. NL-012
+  #9  reset ................ NL-014
+  #10 ultimo lote .......... NL-030
+  #11 grafico falso ........ NL-031
+  #12 parametros inertes ... NL-035
+  #13 web services ......... NL-021
+  #14 XSS .................. NL-034
+  a) grade outcomes ........ NL-016
+  b) capability manage ..... NL-016
+  c) styles.css ............ NL-016
+  d) PHPUnit ............... NL-017
+  e) HMAC hardcodeada ...... NL-004, NL-054
+
+
+7. DEFINICION DE HECHO (DoD)
+--------------------------------------------------------------------------------
+Una tarea esta DONE si:
+  1. El cambio esta en main y desplegado en staging.
+  2. La prueba nueva/actualizada pasa en CI.
+  3. La verificacion de la tarea se ejecuto y la salida esta en el PR.
+  4. No introduce warnings nuevos de Moodle codechecker ni de PHP 8.1+.
+  5. Actualiza docs/afectados (README, guia, auditoria) si cambia comportamiento.
+  6. Tiene rollback probado o feature flag.
+  7. No deja datos personales en logs ni secretos en el repo.
+
+Definicion de Listo (DoR):
+  - Dependencias resueltas y rama al dia.
+  - Criterio de aceptacion claro y medible.
+  - Entorno de prueba disponible (Moodle staging + API + BD).
+  - Si toca datos, plan de migracion y backup previo.
+
+
+8. CHECKLIST DE ACEPTACION FINAL (antes de decir "funcional")
+--------------------------------------------------------------------------------
+[ ] El ZIP pasa el validador oficial y zipinfo muestra -rw-r--r--.
+[ ] Instalacion limpia en Moodle 4.1 y 5.3 sin errores.
+[ ] Crear, editar y borrar actividad con papelera activa.
+[ ] Backup y restore del curso completos.
+[ ] index.php responde 200.
+[ ] La visita queda en mdl_logstore_standard_log.
+[ ] El reset de curso limpia las notas.
+[ ] Una sesion de estudiante crea fila en mdl_neurolearn_grades.
+[ ] La nota aparece en mdl_grade_grades y en el libro de calificaciones.
+[ ] El dashboard muestra datos reales; sin datos dice "sin datos".
+[ ] Los microquices son de la actividad (no los 4 globales).
+[ ] El umbral y el tiempo minimo afectan el comportamiento.
+[ ] Privacy API conforme; export/delete funcionan.
+[ ] Sin fugas de autorizacion en /events, /respond y /analytics.
+[ ] Carga de 2.000 usuarios concurrentes dentro del SLO.
+[ ] Retencion/purga activa y backup/restore de la BD analitica probado.
+[ ] Metricas, alertas y runbook operativos.
+[ ] Model card, DPIA y consentimiento aprobados.
+[ ] README sin afirmaciones sin evidencia.
+
+
+9. ANEXO: EVIDENCIA DEL ESTADO ACTUAL (2026-12-01)
+--------------------------------------------------------------------------------
+Comprobacion estatica del repositorio:
+
+  Archivos del plugin: 22.
+  FALTAN:
+    index.php
+    styles.css
+    db/events.php
+    classes/privacy/provider.php
+    backup/moodle2/backup_neurolearn_activity_task.class.php
+    tests/
+
+  Endpoints FastAPI (4):
+    POST /api/v1/moodle/auth/token
+    POST /api/v1/events/batch
+    POST /api/v1/interventions/respond
+    GET  /api/v1/analytics/activity/{activity_id}
+
+  Evidencia de codigo:
+    lib.php:30            FEATURE_BACKUP_MOODLE2 = true (sin clases)
+    lib.php:186           neurolearn_save_student_grade() definida y nunca llamada
+    view.php:26           evento creado sin $event->trigger()
+    view.php:53           rol 'student' hardcodeado en el handshake
+    db/services.php:14    $functions = []; $services = [];
+    events.py:21          current_session se recibe y no se usa
+    interventions.py:23   no valida que la intervencion sea de la sesion
+    analytics.py:11       endpoint sin autenticacion
+    analytics.py:41       .limit(50) y etiquetas falsas idx*5s
+    moodle_auth.py:41     reutiliza la sesion "activa" sin expirar
+    security.py:25        ventana de 300s sin nonce persistido
+    config.py:31          CORS fijo en codigo
+    database.py:9         pool 20+30 por proceso
+    Dockerfile:22         un solo proceso uvicorn
+    dashboard_widget.js:33 fallback con datos inventados
+    active_recall_modal.js:57/73/136 innerHTML sin escapar
+    event_tracker.js:169  readingFinished antes de dispatchBatch
+    test_fase_2_integration.py:173  "Gradebook" sin tocar Moodle
+
+  Auditoria funcional previa (stack arriba):
+    docs/auditoria_mod_neurolearn_fase_2.md
+    - mdl_neurolearn_grades = 0 filas.
+    - mdl_grade_grades (itemmodule=neurolearn) = 0 filas.
+    - mdl_logstore_standard_log (component=mod_neurolearn) = 0 filas.
+    - backup_controller -> Class "backup_neurolearn_activity_task" not found.
+    - course_delete_module -> mismo error (papelera activa).
+    - component_is_compliant('mod_neurolearn') = false.
+    - GET /mod/neurolearn/index.php?id=2 = 404.
+
+  Nota: el stack Docker del host estaba detenido al generar este documento;
+  la evidencia de ejecucion anterior esta registrada en el informe de auditoria
+  y las comprobaciones de archivos de este anexo se hicieron sobre el repo.
+
+================================================================================
+FIN DE NOVEDADES.TXT (BACKLOG FUNCIONAL)
+================================================================================
