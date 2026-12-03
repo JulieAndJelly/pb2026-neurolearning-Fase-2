@@ -53,11 +53,25 @@ def package_moodle_plugin(plugin_dir: str, output_zip: str) -> None:
     if not entries:
         sys.exit("[ERROR] La carpeta del plugin está vacía.")
 
-    required = ["version.php", "lib.php", "db/install.xml", "lang/en/neurolearn.php"]
+    required = ["version.php", "lib.php", "db/install.xml", "lang/en/neurolearn.php", "quizzes.php"]
     present = {arc[len(ROOT_NAME) + 1:] for _, arc in entries}
     missing = [item for item in required if item not in present]
     if missing:
         sys.exit("[ERROR] Faltan archivos obligatorios: " + ", ".join(missing))
+
+    # Verificar que los bundles AMD (amd/build/*.min.js) estén sincronizados con amd/src/*.js.
+    amd_src_dir = os.path.join(src, "amd", "src")
+    amd_build_dir = os.path.join(src, "amd", "build")
+    if os.path.isdir(amd_src_dir):
+        for fname in sorted(os.listdir(amd_src_dir)):
+            if not fname.endswith(".js"):
+                continue
+            src_file = os.path.join(amd_src_dir, fname)
+            bld_file = os.path.join(amd_build_dir, fname[:-3] + ".min.js")
+            if not os.path.isfile(bld_file):
+                sys.exit(f"[ERROR] Falta bundle AMD compilado: amd/build/{fname[:-3]}.min.js")
+            if os.path.getmtime(bld_file) + 1.0 < os.path.getmtime(src_file):
+                sys.exit(f"[ERROR] Bundle AMD desactualizado respecto a amd/src/{fname}")
 
     os.makedirs(os.path.dirname(out), exist_ok=True)
 

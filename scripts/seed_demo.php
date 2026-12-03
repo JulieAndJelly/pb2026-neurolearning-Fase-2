@@ -93,6 +93,10 @@ if (!$cmrec) {
         'reading_content_editor' => ['text' => $content, 'format' => FORMAT_HTML, 'itemid' => 0],
         'min_reading_time' => 60,
         'attention_threshold' => '0.40',
+        'quiz_source_mode' => 'custom_only',
+        'cooldown_seconds' => 90,
+        'max_interventions' => 4,
+        'allow_repeat_questions' => 0,
         'grade' => 100,
         'cmidnumber' => '',
         'groupmode' => 0,
@@ -105,6 +109,62 @@ if (!$cmrec) {
     $cmrec = $DB->get_record('course_modules', ['id' => $mi->coursemodule], '*', MUST_EXIST);
 }
 echo "course module id={$cmrec->id} instancia={$cmrec->instance}\n";
+
+echo "== Sembrando banco plano de quizzes personalizados (Tema X) ==\n";
+$neurolearnrec = $DB->get_record('neurolearn', ['id' => $cmrec->instance], '*', MUST_EXIST);
+if (\mod_neurolearn\quiz_manager::count_active_questions($neurolearnrec->id) === 0) {
+    $demoquestions = [
+        [
+            'question_text' => '¿Tras cuántos minutos de lectura pasiva suele aparecer el fenómeno de mind-wandering?',
+            'options' => [
+                'Entre 8 y 12 minutos continuos',
+                'Después de 90 minutos continuos',
+                'Únicamente al terminar la lectura',
+                'En menos de 5 segundos',
+            ],
+            'correct_index' => 0,
+            'correct_answer' => 'Entre 8 y 12 minutos continuos',
+            'difficulty' => 'Facil',
+            'topic' => 'Atención Sostenida',
+            'explanation' => 'La lectura pasiva sin interacción suele decaer tras 8 a 12 minutos continuos.',
+            'active' => 1,
+        ],
+        [
+            'question_text' => '¿Cómo detecta NeuroLearn los patrones de atención del estudiante sin invadir su privacidad?',
+            'options' => [
+                'Grabando video permanente con cámara web',
+                'Analizando de forma pasiva patrones cinemáticos de cursor, scroll y visibilidad de pestaña',
+                'Leyendo los archivos locales del estudiante',
+                'Solicitando contraseñas externas',
+            ],
+            'correct_index' => 1,
+            'correct_answer' => 'Analizando de forma pasiva patrones cinemáticos de cursor, scroll y visibilidad de pestaña',
+            'difficulty' => 'Media',
+            'topic' => 'Atención Sostenida',
+            'explanation' => 'NeuroLearn opera sin cámaras usando telemetría pasiva y un clasificador Random Forest local.',
+            'active' => 1,
+        ],
+        [
+            'question_text' => '¿Qué región cerebral busca reactivar el microquiz de Active Recall al detectar baja atención sostenida?',
+            'options' => [
+                'La corteza prefrontal',
+                'El bulbo raquídeo exclusivamente',
+                'La retina periférica',
+                'El cerebelo motor reflejo',
+            ],
+            'correct_index' => 0,
+            'correct_answer' => 'La corteza prefrontal',
+            'difficulty' => 'Media',
+            'topic' => 'Atención Sostenida',
+            'explanation' => 'La recuperación activa estimula la corteza prefrontal y favorece la consolidación en memoria a largo plazo.',
+            'active' => 1,
+        ],
+    ];
+    $imp = \mod_neurolearn\quiz_manager::import_questions($neurolearnrec, $demoquestions, 'append');
+    echo "Quizzes demo importados: {$imp['imported']} | Sync FastAPI: " . (!empty($imp['sync']['success']) ? 'OK' : 'PENDIENTE') . "\n";
+} else {
+    echo "La actividad ya cuenta con quizzes personalizados.\n";
+}
 
 echo "== Usuario estudiante ==\n";
 $student = $DB->get_record('user', ['username' => 'estudiante', 'deleted' => 0]);
