@@ -1,6 +1,6 @@
 ================================================================================
 NEUROLEARN — BACKLOG DE ACTIVIDADES Y REGISTRO DE EJECUCIÓN (VERSIÓN 3.0)
-PESTAÑA DE QUIZZES PERSONALIZADOS (OPCIÓN B) + DISPARADORES NEUROCOGNITIVOS
+PESTAÑA DE QUIZZES PERSONALIZADOS + DISPARADORES NEUROCOGNITIVOS
 ================================================================================
 Proyecto      : NeuroLearn — Plugin Moodle (mod_neurolearn) + FastAPI ML
 Línea base    : commit fef6982 (Fase 2 v2.1)
@@ -11,7 +11,7 @@ Estado Global : COMPLETADO Y VALIDADO (LISTO PARA REVISIÓN LOCAL — SIN PUSH)
 
 RESUMEN POR FASES
 --------------------------------------------------------------------------------
-[FASE 0] Contrato HMAC + Esquemas Opción B (sin IA / sin RAG)    -> [COMPLETADA]
+[FASE 0] Contrato HMAC + Esquemas (sin IA / sin RAG)    -> [COMPLETADA]
 [FASE 1] Backend FastAPI v3 + Motor de Disparo Neurocognitivo    -> [COMPLETADA]
 [FASE 2] Plugin Moodle: Pestaña Quizzes + Importador + Cron Sync -> [COMPLETADA]
 [FASE 3] Frontend AMD v3 + Backup/Restore .mbz + Idiomas + ZIP   -> [COMPLETADA]
