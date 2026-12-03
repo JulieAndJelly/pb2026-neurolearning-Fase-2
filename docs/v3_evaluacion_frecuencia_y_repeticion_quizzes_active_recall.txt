@@ -1,0 +1,129 @@
+================================================================================
+NEUROLEARN — EVALUACIÓN DE FRECUENCIA DE QUIZZES Y DISEÑO DE DISPARADORES
+CON TIEMPOS DE ESPERA RECOMENDADOS POR LA NEUROCIENCIA
+================================================================================
+Base auditada: commit fef6982 + análisis directo de `attention_model.pkl`
+Archivos     : `event_tracker.js`, `active_recall_modal.js`, `feature_extractor.py`,
+               `neuro_engine.py`, `interventions.py`, `analytics_models.py`
+================================================================================
+
+
+1. POR QUÉ SALEN TAN FRECUENTES Y CADA VEZ MÁS RÁPIDO (CAUSAS EN CÓDIGO)
+--------------------------------------------------------------------------------
+El síntoma observado ("sale 1 o 2 veces en tiempos normales y luego empieza a
+salir más y más rápido sin descanso, peor cuanto más tardas en responder") se
+produce por 5 defectos exactos y encadenados:
+
+1. COOLDOWN MEDIDO DESDE LA CREACIÓN, NO DESDE EL CIERRE DEL MODAL (CRÍTICO):
+   - En `neuro_engine.py:11,62-71`, el cooldown fijo de **30 s** se compara
+     contra `Intervencion.fecha` (hora en que se DISPARÓ el quiz). La tabla
+     `intervenciones` ni siquiera guarda `fecha_respuesta`.
+   - Fórmula real actual del descanso tras cerrar el modal:
+       `Descanso_real = max(0, 30s - Tiempo_que_tardas_en_responder_y_cerrar)`
+   - Consecuencia: si el estudiante tarda 20 s en leer, pensar y ver feedback,
+     le quedan solo 10 s; si tarda **>= 30 s**, al cerrar el modal el cooldown
+     YA EXPIRÓ y el siguiente quiz dispara en **0 a 5 segundos**.
+
+2. COLCHÓN INICIAL ÚNICO + TRACKER SIN PAUSA CON MODAL ABIERTO:
+   - `min_reading_time` (60 s) solo protege antes del 1er quiz; luego nunca
+     vuelve a frenar nada.
+   - Mientras el modal está abierto, `event_tracker.js` sigue enviando lotes
+     cada 5 s con `scroll=0` (generando scores de `"Baja"` atención) y al cerrar
+     el modal NO reinicia `lastActivityTime` ni limpia el buffer acumulado.
+
+3. BUG DEL `OR` IMPLÍCITO QUE ANULA EL UMBRAL DEL DOCENTE (`neuro_engine.py:58`):
+   - El código actual dice:
+       `if attention_level != "Baja" and attention_score >= threshold: return False`
+   - Por lógica booleana, dispara si `attention_level == "Baja" OR score < threshold`.
+     Aunque el docente ponga el umbral más tolerante (`0.25`) y el score sea
+     `0.50`, si la clase ganadora es `"Baja"` el umbral se ignora y dispara igual.
+
+4. UNA SOLA VENTANA DE 5 s (SIN HISTÉRESIS) + SESGO DE `attention_model.pkl`:
+   - `event_tracker.js:119` inyecta `inactividad` tras apenas **2.5 segundos**
+     sin mover el mouse; `feature_extractor.py:64-65` asigna `3.8 s` de
+     inactividad si hubo `< 3` eventos activos en 5 s.
+   - Inspección directa de `attention_model.pkl` (`StandardScaler` +
+     `RandomForestClassifier`, 80 árboles, `max_depth=10`):
+       * `velocidad_scroll_px_s`: peso **36.17%** (media entrenada: **268.09 px/s**!)
+       * `tiempo_inactividad_seg`: peso **35.81%** (media: **2.10 s**)
+       * `tiempo_permanencia_seg`: peso **12.33%** (media: **26.89 s**)
+       * `frecuencia_clicks`     : peso **11.29%** (media: **1.92 clics/5s**!)
+       * `cambios_pestana`       : peso  **4.41%** (media: **0.53 /5s**)
+   - Resultado medido sobre el modelo real (`clicks=0`, `t=90s`):
+       * Pausa de solo **2.5 s** leyendo un párrafo (`scroll <= 30 px/s`) ->
+         predice **`Baja`** (`P=0.39`, `score=0.50`) -> **DISPARA QUIZ**.
+       * 2 `mousemove` en 5 s (`inact=3.8 s`) -> predice **`Baja`** (`P=0.81`,
+         `score=0.286`) -> **DISPARA QUIZ**.
+       * Solo scrolleando rápido (>= 100 px/s cada 5 s) o haciendo clics evita `"Baja"`.
+
+5. SIN TOPE MÁXIMO NI NO-REPETICIÓN (`neuro_engine.py:105-106`):
+   - Al agotarse las 4 preguntas globales de `seed.py`, vuelve a sortear las
+     mismas 4 indefinidamente sin `max_interventions` ni backoff progresivo.
+
+
+2. FUNDAMENTACIÓN NEUROCOGNITIVA: TIEMPOS DE ESPERA RECOMENDADOS
+--------------------------------------------------------------------------------
+Para ser coherente con la base científica de NeuroLearn (Teoría de Carga
+Cognitiva de Sweller, Atención Sostenida, Reconsolidación / LTP y Flujo):
+
+  Parámetro neurocognitivo                 | Actual (v2.1)   | Recomendado (v3)
+  -----------------------------------------+-----------------+-----------------
+  Colchón inicial antes del 1er quiz       | 60 s (fijo 1x)  | >= 60-90 s (config.)
+  Pausa del tracker durante modal abierto  | NO (sigue 5s)   | SÍ (pausa total)
+  Gracia de re-orientación tras cerrar     | 0 s             | 15-20 s (task-switch)
+  Período refractario post-respuesta base  | 30 s (desde     | 90-120 s (medido
+                                           |  creación!)     |  desde RESPUESTA!)
+  Backoff progresivo entre quizzes         | Ninguno         | +50% por quiz
+                                           |                 | (90s -> 135s -> 180s)
+  Persistencia baja atención (Histéresis)  | 1 lote (5 s)    | 3-4 lotes (15-20 s)
+  Umbral evento sintético `inactividad`    | > 2.5 s         | >= 4.5 s
+  Tope máximo por sesión                   | Infinito        | 3 a 5 (defecto: 4)
+  Repetición de preguntas en misma sesión  | Sí (bucle)      | NO (`allow_repeat=0`)
+
+Justificación breve de estos tiempos:
+- **15-20 s de gracia post-cierre**: la literatura en psicología cognitiva
+  estima entre 15 y 25 s el *task-switching cost* necesario para que la corteza
+  prefrontal retome el contexto semántico de la lectura tras responder un quiz.
+- **90-120 s de período refractario post-respuesta + backoff**: permite codificar
+  al menos 1-2 párrafos completos (~200-350 palabras) antes de la siguiente
+  evocación, evitando saturar la memoria de trabajo (Sweller) y favoreciendo el
+  efecto de espaciado (*spacing effect*).
+- **15-20 s de histéresis (3-4 lotes consecutivos)**: distingue una pausa normal
+  de comprensión lectora (3-8 s con el mouse quieto) de una desconexión real
+  (*mind-wandering* o pestaña en segundo plano).
+
+
+3. NUEVO ALGORITMO DE DISPARADORES PARA v3 (INTEGRADO EN PLANIFICACIÓN)
+--------------------------------------------------------------------------------
+Flujo exacto a implementar en v3 (ver tareas `V3-02`, `V3-04`..`V3-06`, `V3-11`, `V3-12`):
+
+  1. En cliente (`event_tracker.js` + `active_recall_modal.js`):
+     - Al abrir modal: `isModalOpen = true` (suspende envío de batches).
+     - Al cerrar modal (`onClose`): `isModalOpen = false`, `lastActivityTime = Date.now()`,
+       `currentBatchEvents = []`, `graceUntil = Date.now() + 20000` (20 s gracia).
+     - Subir umbral de evento `inactividad` de `2500 ms` a `4500 ms` y registrar
+       eventos pasivos de teclado (`keydown`) y táctiles (`touchstart`/`touchmove`).
+     - *(Fix extra sobre `fef6982`)*: si falla `finalize_session`, reactivar
+       `timerId` para no congelar el conteo de tiempo de lectura.
+
+  2. En backend (`analytics_models.py`, `interventions.py`, `neuro_engine.py`):
+     - Guardar `Intervencion.fecha_respuesta = datetime.utcnow()` al responder.
+     - Regla de disparo en `evaluate_intervention_trigger(...)`:
+         a) Si `elapsed_sec < min_reading_time_sec` -> NO disparar.
+         b) Si `num_respondidas >= max_interventions` -> NO disparar.
+         c) Si existe intervención `pendiente` -> NO crear otra.
+         d) Calcular `cooldown_efectivo = cooldown_seconds * (1 + 0.5 * max(0, num_respondidas - 1))`
+            y verificar contra `ultima.fecha_respuesta` (NO contra `fecha` de creación).
+            Si `ahora - ultima.fecha_respuesta < cooldown_efectivo` -> NO disparar.
+         e) Corregir umbral: evaluar `attention_score < threshold` (eliminar `OR` con `"Baja"`).
+         f) Histéresis: exigir los últimos `K = 3` registros de `AttentionScore`
+            de la sesión por debajo de `threshold` (15 s continuos).
+         g) Seleccionar pregunta activa del Tema X (`moodle_activity_id == activity_id`)
+            no usada aún; si no quedan y `allow_repeat_questions == False` -> NO disparar.
+
+  3. En `feature_extractor.py` (y v4 MLOps):
+     - Suavizar la penalización de `total_active < 3` calculando huecos reales
+       entre timestamps en lugar de fijar `3.8 s`.
+     - En v4: reentrenar `attention_model.pkl` con sesiones reales universitarias
+       donde lectura tranquila (`clicks=0`, `scroll=20-80 px/s`) sea `Media`/`Alta`.
+================================================================================

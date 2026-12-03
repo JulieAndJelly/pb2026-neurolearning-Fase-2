@@ -1,0 +1,155 @@
+================================================================================
+NEUROLEARN — BACKLOG DE ACTIVIDADES Y REGISTRO DE EJECUCIÓN (VERSIÓN 3.0)
+PESTAÑA DE QUIZZES PERSONALIZADOS (OPCIÓN B) + DISPARADORES NEUROCOGNITIVOS
+================================================================================
+Proyecto      : NeuroLearn — Plugin Moodle (mod_neurolearn) + FastAPI ML
+Línea base    : commit fef6982 (Fase 2 v2.1)
+Versión final : v3.0 (Build 2026121500)
+Fecha         : 2026-12-02
+Estado Global : COMPLETADO Y VALIDADO (LISTO PARA REVISIÓN LOCAL — SIN PUSH)
+================================================================================
+
+RESUMEN POR FASES
+--------------------------------------------------------------------------------
+[FASE 0] Contrato HMAC + Esquemas Opción B (sin IA / sin RAG)    -> [COMPLETADA]
+[FASE 1] Backend FastAPI v3 + Motor de Disparo Neurocognitivo    -> [COMPLETADA]
+[FASE 2] Plugin Moodle: Pestaña Quizzes + Importador + Cron Sync -> [COMPLETADA]
+[FASE 3] Frontend AMD v3 + Backup/Restore .mbz + Idiomas + ZIP   -> [COMPLETADA]
+[FASE 4] Suite Automatizada (PI-01..PI-09) + Auditoría Estática  -> [COMPLETADA]
+
+MITIGACIONES IMPLEMENTADAS PARA LOS RIESGOS DE LA OPCIÓN B
+--------------------------------------------------------------------------------
+1. Split-brain / caída de FastAPI al guardar:
+   -> `quizzes_sync_pending` + `quizzes_last_sync` en `mdl_neurolearn`,
+      auto-reconciliación en `view.php`, botón manual en `quizzes.php` y
+      Scheduled Task de Moodle (`classes/task/sync_pending_quizzes.php`, c/15m).
+2. Restauración masiva `.mbz` / duplicación (cambio de `activity_id`):
+   -> `restore_neurolearn_stepslib.php` restaura `neurolearn_questions` bajo el
+      nuevo `neurolearn_id` y marca `quizzes_sync_pending = 1` (sin cURL bloqueante).
+3. Colisión multi-instancia / multi-campus (ej. ESPOCH Grado vs Posgrado):
+   -> Columna `site_id` en `quizzes` y `sesiones` + ajuste global `mod_neurolearn/site_id`.
+4. Integridad histórica al editar/borrar preguntas:
+   -> Soft-delete (`activo=False`) en `PUT /api/v1/activities/{id}/quizzes/sync`.
+5. Tamaño de `.mbz` y archivos CSV/Windows:
+   -> Topes estrictos (100 preguntas/actividad, 512 KB, 2-6 opciones) + detector
+      UTF-8 BOM / Windows-1252 / delimitador `,` o `;` + vista previa dry-run.
+6. Integridad de sincronización HMAC:
+   -> Firma sobre `sha256` del cuerpo crudo HTTP (`X-NeuroLearn-Body-Sha256`) +
+      ventana 300 s + nonces persistentes en `auth_nonces`.
+
+REGISTRO CRONOLÓGICO DE ACTIVIDADES EJECUTADAS (v3)
+--------------------------------------------------------------------------------
+[V3-01] Sincronización previa con `origin/main` (`fef6982`) y congelación de
+        contrato HMAC `sync_quizzes:{activity_id}:{course_id}:{site_id}:{body_sha256}:{ts}:{nonce}`.
+[V3-02] Backend BD (`analytics_models.py`, `database.py`): columnas `site_id`,
+        `moodle_activity_id`, `moodle_question_id`, `correct_index`, `activo`,
+        `updated_at` en `Quiz`, `fecha_respuesta` en `Intervencion`, `site_id`
+        en `Sesion`, índices compuestos y migración idempotente + soporte SQLite tests.
+[V3-03] Backend Seguridad y API (`security.py`, `quiz_schemas.py`, `endpoints/quizzes.py`,
+        `router.py`): `PUT /api/v1/activities/{id}/quizzes/sync` y
+        `GET /api/v1/activities/{id}/quizzes/status` con verificación SHA-256 del cuerpo
+        y anti-replay persistente.
+[V3-04] Backend Motor Neurocognitivo (`neuro_engine.py`, `events.py`, `interventions.py`):
+        - Filtrado estricto por `(site_id, moodle_activity_id, activo=True)`.
+        - Modo `custom_only` (0 genéricas si vacío) vs `custom_with_fallback`.
+        - Cooldown real medido desde `fecha_respuesta` (base 90 s) + backoff +50%
+          (90 s -> 135 s -> 180 s).
+        - Fix de umbral docente (eliminado `OR` implícito con `attention_level=='Baja'`).
+        - Histéresis de 3 ventanas consecutivas (15 s sostenidos) + protección `modal_open`.
+        - Tope `max_interventions` y no repetición (`allow_repeat_questions=False`).
+[V3-05] Backend FeatureExtractor + Health (`feature_extractor.py`, `seed.py`, `main.py`):
+        reconocimiento de `keydown` y `touch`/`touchmove`, suavizado de `total_active < 3`,
+        seeding aislado a `moodle_activity_id IS NULL` y `/health` v3.0.0 con chequeo de BD.
+[V3-06] Moodle BD y Cron (`version.php` -> `2026121500`, `db/install.xml`, `db/upgrade.php`,
+        `db/tasks.php`, `classes/task/sync_pending_quizzes.php`, `settings.php`).
+[V3-07] Moodle Pestaña Quizzes y Clases (`lib.php`, `quizzes.php`, `classes/api_client.php`,
+        `classes/quiz_manager.php`, `classes/quiz_importer.php`,
+        `classes/form/question_form.php`, `classes/form/import_form.php`):
+        pestaña nativa "Quizzes (Active Recall)" (`neurolearn_extend_settings_navigation`),
+        CRUD manual, importación plana CSV/JSON/Aiken con dry-run y plantillas descargables.
+[V3-08] Moodle Formularios y Vistas (`mod_form.php`, `view.php`, `report.php`, `styles.css`,
+        `lang/es/neurolearn.php`, `lang/en/neurolearn.php`): nuevos parámetros v3,
+        auto-sync si pendiente, aviso docente si banco vacío y paridad 171/171 idiomas.
+[V3-09] Moodle Backup/Restore (`backup_neurolearn_stepslib.php`, `restore_neurolearn_stepslib.php`):
+        respaldo y restauración completa de `neurolearn_questions` con sync diferido.
+[V3-10] Frontend AMD (`event_tracker.js`, `active_recall_modal.js`, `amd/build/*.min.js`):
+        pausa con modal abierto, gracia 20 s post-cierre, umbral inactividad 4500 ms,
+        listeners teclado/táctil, eliminación de coordenadas (x,y), accesibilidad WCAG
+        (`role="dialog"`, `aria-modal`, focus trap) y fix de reinicio de `timerId` al
+        fallar `finalize_session` (mejora directa sobre `fef6982`).
+[V3-11] Empaquetado y Demo (`package_plugin.py`, `scripts/seed_demo.php`, `mod_neurolearn.zip`):
+        validación automática de frescura de `amd/build/*.min.js`, 3 quizzes demo Tema X
+        y regeneración de `mod_neurolearn.zip` (39 archivos, raíz `neurolearn/`, 0644).
+[V3-12] Validación Integral (`tests/test_v3_custom_quizzes.py`):
+        - Suite v3 `PI-04..PI-09`: 100% APROBADA.
+        - Regresión `PI-01..PI-04` (compatibilidad v2.1): 100% APROBADA.
+        - AST Python (30/30), `node --check` (6/6), XMLDB (3 tablas), paridad idiomas
+          (171/171), auditoría PHP (31/31) y verificación byte-a-byte del ZIP (39/39): 0 errores.
+
+REGISTRO DE INCIDENCIA CRÍTICA Y CORRECCIONES POST-PRUEBA (v3.0.1)
+--------------------------------------------------------------------------------
+[V3-13] Diagnóstico de "Error al guardar — Reintentar" repetido al finalizar sesión:
+        - CAUSA RAÍZ (`event_tracker.js:296`): `const [result] = await Ajax.call([...])`
+          no esperaba la Promise porque Moodle `core/ajax` retorna un Array de Promises
+          (`[Promise]`). `result` quedaba como el objeto Deferred (`result.success === undefined`),
+          disparando SIEMPRE la rama `else` de error en bucle al reintentar.
+        - FIX: cambiado a `const requests = Ajax.call([...]); const result = await requests[0];`,
+          cierre automático del modal abierto (`activeRecallModal.close()`), lectura
+          de `error.message || error.error` y envío de `is_final_batch: true`.
+[V3-14] Finalización sin completar todos los quizzes + idempotencia FastAPI:
+        - Verificado que `max_interventions` NO bloquea el cierre de sesión.
+        - `neuro_engine.py::compute_session_summary`: sesiones ya completadas responden
+          de forma idempotente; cualquier quiz `pendiente` al cerrar pasa a `ignorada`
+          para permitir guardar y salir con 0, 1 o N quizzes respondidos.
+        - `events.py`: `is_final_batch=True` evita disparar nuevos modales al cerrar,
+          evita insertar scores falsos de inactividad con eventos vacíos y responde 200
+          idempotente si la sesión ya estaba completada (evita HTTP 409 en reintentos).
+        - `moodle_auth.py` + `api_client.php`: propagación completa de `site_id` en
+          handshake de sesión y `debugging()` diagnóstico si falla `finalize_session`.
+[V3-15] Correcciones preventivas en Moodle PHP (`lib.php`, `quizzes.php`, `question_form.php`):
+        - `lib.php::neurolearn_mark_completion`: guarda `== COMPLETION_TRACKING_AUTOMATIC`
+          para evitar excepciones en actividades con finalización manual.
+        - `question_form.php`: `PARAM_RAW_TRIMMED` en enunciado/opciones/explicación
+          para no mutilar expresiones matemáticas/código (`a < b`) manteniendo salida `s()`.
+        - `quizzes.php`: pasa `$baseurl` explícito a formularios, muestra alerta real
+          `quiz_sync_status_unreachable` si FastAPI no responde y detalla error de sync.
+[V3-16] Reempaquetado y Validación Integral v3.0.1:
+        - `mod_neurolearn.zip` regenerado (39 archivos, 84.01 KB, raíz `neurolearn/`, 0644).
+        - Test Node.js simulando Moodle `core/ajax` (`[Promise]`): `finishSession()`
+          guardó y mostró `✓ Sesión guardada — Nota: 16.5 / 20` con `is_final_batch=true`.
+        - Suite `tests/test_v3_custom_quizzes.py` ampliada con `PI-10` (0 quizzes de 4,
+          quiz pendiente -> `ignorada`, lote final e idempotencia): `PI-04..PI-10` 100% OK.
+        - Paridad idiomas `es`/`en` (172/172, 0 faltantes en 137 usos PHP), AST Python
+          (30/30), `node --check` (6/6), XMLDB y auditoría PHP (31/31): 0 errores.
+[V3-17] Commit de documentación `17c164d` cancelado (`git reset --mixed HEAD~1`) según
+        solicitud; posteriormente se realizó `git push` de `05a037b` a `origin/main`.
+[V3-18] Fix de respuestas pre-marcadas en el modal de quizzes (`active_recall_modal.js`,
+        `active_recall_modal.min.js`, `styles.css`):
+        - Causa: `firstRadio.focus()` activaba `.neurolearn-option-item:focus-within`
+          resaltando en azul la Opción A al abrir (y en preguntas sin barajar, A
+          solía ser la respuesta correcta).
+        - Solución: barajado aleatorio Fisher-Yates de opciones en cada despliegue,
+          `name` único por instancia, `checked=false` + `autocomplete="off"`, foco
+          WCAG inicial en el contenedor `.neurolearn-modal-box` (`tabindex="-1"`)
+          y estilo azul reservado exclusivamente a `.is-selected` + `:focus-visible`.
+[V3-19] Auditoría y refuerzo de Docker Compose y permisos (`docker-compose.yml`,
+        `.env.example`, `api_client.php`, `scripts/fix_moodle_permissions.sh`):
+        - Añadido volumen persistente `moodle_moodledata:/bitnami/moodledata`.
+        - Añadido `NEUROLEARN_SITE_ID` de extremo a extremo (`docker-compose.yml` ->
+          `api_client.php::get_site_id()`).
+        - Creado `scripts/fix_moodle_permissions.sh` para reparar propietario
+          `daemon:root` en `moodledata` y `mod_neurolearn` y correr `upgrade.php` /
+          `purge_caches.php` siempre como `daemon` (elimina error de permisos).
+[V3-20] Saneamiento de documentación del repositorio:
+        - Movidos 12 archivos obsoletos de Fase 2 a `_docs_en_desuso/` (con índice
+          `LEEME_ARCHIVOS_EN_DESUSO.txt`, fuera de commits para retiro manual).
+        - Creado `docs/arquitectura_v3.txt` y actualizados `docs/guia_uso_plugin.txt`,
+          `docs/v3_validaciones_pruebas_plugin.txt`, `docs/v3_problemas_*` y `readme_v3.md`.
+[V3-21] Verificación final integral v3.0.2:
+        - `mod_neurolearn.zip` reempaquetado (`39/39`, `0644`), Node.js harness de
+          `active_recall_modal.js` (0 opciones marcadas + barajado verificado),
+          `event_tracker.js` (`Ajax.call()[0]`), `PI-04..PI-10`, YAML `docker-compose.yml`,
+          AST Python, XMLDB, idiomas (172/172) y auditoría PHP (31/31): 100% OK.
+================================================================================
+FIN DE V3_BACKLOG.TXT
+================================================================================

@@ -1,0 +1,132 @@
+================================================================================
+NEUROLEARN v3 — PROBLEMAS DE IMPLEMENTACIÓN EN UNIVERSIDAD (ESPOCH / MOODLE)
+ESCALABILIDAD, COMPATIBILIDAD, RIESGOS DE OPCIÓN B Y ROADMAP DE MEJORAS
+================================================================================
+Base auditada: commit fef6982 (v2.1) + diseño v3 Opción B (Moodle DB + Sync HMAC
+               + Backup/Restore `.mbz`)
+Contexto     : Moodle institucional universitario (ej. ESPOCH: ~15-20k alumnos,
+               picos de 500-2.000+ concurrentes, DTIC, múltiples sedes/facultades)
+================================================================================
+
+
+1. PROBLEMAS INSTITUCIONALES Y OPERATIVOS (ENTORNO UNIVERSITARIO / ESPOCH)
+--------------------------------------------------------------------------------
+- Gobernanza TI (DTIC) y despliegue no-Bitnami:
+  Moodle institucional suele correr en VMs/clusters Linux con Apache/Nginx +
+  PHP-FPM, no con el `docker-compose.yml` de Bitnami. NeuroLearn obliga a la
+  DTIC a operar 2 componentes extra fuera del stack estándar: el microservicio
+  FastAPI y una 2da BD PostgreSQL (`neurolearn_db`), con auditoría PHP, ventanas
+  de mantenimiento y rollback formal.
+- Red, HTTPS, CORS y CSP:
+  El Aula Virtual exige HTTPS. Exponer FastAPI por HTTP o puerto `:8010` falla
+  por *mixed content* y firewalls del campus. Requiere reverse proxy HTTPS bajo
+  dominio institucional y permiso `connect-src` en la CSP.
+  *(Nota: el commit `fef6982` ya corrigió `PARAM_RAW_TRIMMED` en `internal_api_url`
+  para aceptar hostnames internos sin TLD como `http://neurolearn_api:8000`.)*
+- Legal y Privacidad (LOPDP Ecuador):
+  `classes/privacy/provider.php` solo exporta/borra `mdl_neurolearn_grades` en
+  Moodle; NO existen endpoints en FastAPI para borrar/exportar datos personales
+  en `neurolearn_db`, ni purga automática / consentimiento opt-in trazable.
+  *(Nota: en v3.0 se eliminaron las coordenadas absolutas `(x, y)` de clics para
+  minimización de datos.)*
+- Ética y reglamento académico:
+  Ponderar 60% de la nota con atención motriz (`GRADE_WEIGHT_ATTENTION=0.6`)
+  expone a reclamos académicos y sesga contra alumnos con discapacidad visual/
+  motriz o que estudian en celular/papel. En universidad debe separarse la
+  atención (formativa) de la nota sumativa (microquices/cumplimiento).
+- Adopción docente:
+  `mod_form.php:39` fija `'maxfiles' => 0` (no permite imágenes ni PDFs en la
+  lectura), dificultando su uso en carreras técnicas con diagramas y guías PDF.
+
+
+2. PROBLEMAS ESPECÍFICOS QUE INTRODUCE LA OPCIÓN B (MOODLE DB + SYNC + BACKUPS)
+--------------------------------------------------------------------------------
+Elegir la Opción B (guardar preguntas en `mdl_neurolearn_questions` + backup/
+restore `.mbz` + sync HMAC a FastAPI) resuelve la pérdida de preguntas y habilita
+respaldos institucionales, pero introduce 6 riesgos concretos en universidad:
+
+  1. Consistencia eventual (Split-Brain) entre Moodle DB y `neurolearn_db`:
+     Si `neurolearn_api` cae o hace timeout durante un guardado docente o durante
+     una restauración masiva de 200 cursos al inicio de semestre, Moodle tendrá
+     las preguntas pero FastAPI no. *(Mitigado en v3.0 con `quizzes_sync_pending`,
+     auto-sync en `view.php`, botón manual y Scheduled Task `sync_pending_quizzes` c/15m.)*
+  2. Restauración y clonación masiva de cursos entre semestres (cambio de IDs):
+     Cada PAO/semestre la DTIC duplica o restaura cientos de aulas `.mbz`. Cada
+     actividad restaurada recibe un nuevo `neurolearn.id`. *(Mitigado en v3.0:
+     `restore_neurolearn_stepslib.php` marca `quizzes_sync_pending=1` sin cURL bloqueante.)*
+  3. Colisión multi-instancia / multi-campus:
+     En ESPOCH (Grado, Posgrado, Educación Continua o sedes Riobamba/Orellana/
+     Morona), dos Moodle pueden compartir `moodle_activity_id = 15`. *(Mitigado en
+     v3.0 incorporando `site_id` en `settings.php`, `sesiones` y `quizzes`.)*
+  4. Doble esquema y acoplamiento de migraciones:
+     Cada cambio en la estructura de preguntas exige sincronizar `db/install.xml`
+     + `db/upgrade.php` (Moodle) y SQLAlchemy/Alembic (FastAPI) en la misma
+     ventana de despliegue, más coordinación con nodos web en cluster.
+  5. Soft-delete obligatorio y crecimiento de historial:
+     Si un docente modifica/borra preguntas a mitad del semestre, FastAPI no
+     puede hacer `DELETE` físico porque rompería las `intervenciones` previas;
+     *(mitigado en v3.0 con `activo=False`, quedando pendiente purga histórica en v4).*
+  6. Tamaño de respaldos `.mbz` y carga de importación:
+     Bancos mal acotados inflan el XML de backup de Moodle *(mitigado en v3.0 con
+     topes de 100 preguntas/actividad y 512 KB por archivo plano importado).*
+
+
+3. PROBLEMAS DE ESCALABILIDAD (PICO UNIVERSITARIO)
+--------------------------------------------------------------------------------
+- Bloqueo del Event Loop (`Dockerfile` + `events.py:116`):
+  Corre 1 solo proceso Uvicorn y ejecuta `pd.DataFrame` + `model.predict_proba`
+  de forma síncrona (~20 ms bloqueantes/lote). Con 500 concurrentes (100 RPS)
+  un solo worker satura al 100%; con 2.000 concurrentes (400 RPS) requiere 8+
+  cores solo para inferencia si no se pasa a NumPy/ONNX + threadpool + workers.
+- Explosión de almacenamiento en tabla `eventos` (`events.py:92-104`):
+  Guarda ~10 eventos crudos cada 5 s por alumno sin particionado ni TTL:
+    *   500 concurrentes (4h/día) -> ~14.4 M filas/día (~260-600 GB en 90 días).
+    * 2.000 concurrentes (6h/día) -> ~86.4 M filas/día (~1.5-3.5 TB en 90 días).
+- Contención en `auth_nonces` y carga SQL:
+  6-8 queries por cada batch de 5 s (~2.800 QPS con 2.000 alumnos) + un
+  `DELETE FROM auth_nonces` en CADA handshake (`security.py:169`), lo que genera
+  locks en inicios de clase masivos.
+- Agotamiento de conexiones y OOM en analítica:
+  `pool_size=20 + max_overflow=30` por worker excede `max_connections=100` de
+  PostgreSQL al escalar workers (falta PgBouncer). Además, `analytics.py:68-74`
+  carga TODOS los `AttentionScore` en RAM de Python en vez de agregar en SQL.
+- Operación: sin Alembic, sin rate limiting y `/health` no valida PostgreSQL.
+
+
+4. PROBLEMAS DE COMPATIBILIDAD
+--------------------------------------------------------------------------------
+- Moodle y BD: `version.php` exige Moodle 4.3+ (`core_external\external_api`),
+  incompatible sin adaptación con Moodle 3.11 / 4.1 LTS aún muy comunes; y solo
+  se probó con PostgreSQL 17 (no con MariaDB/MySQL institucional).
+- Móvil y Moodle App: sin listeners táctiles/teclado en v2.1 (se corrige en v3)
+  y sin soporte `db/mobile.php` para la Moodle App (muy usada por estudiantes).
+- Temas y Bootstrap 4 vs 5: `view.php` y `report.php` usan clases BS4 (`ml-2`,
+  `badge-success`, `font-weight-bold`) deprecadas en Moodle 4.5/5.x (BS5).
+- Accesibilidad (WCAG 2.2 AA): `active_recall_modal.js` carece de `role="dialog"`,
+  `aria-modal` y focus trap (a corregir en v3).
+- Dependencias Python sin pin (`>=` en `requirements.txt`): riesgo de romper
+  `attention_model.pkl` al cambiar versión de `scikit-learn`.
+
+
+5. MEJORAS FUTURAS Y DIFICULTAD DE IMPLEMENTACIÓN
+--------------------------------------------------------------------------------
+  Versión | Mejora                                         | Dificultad | Esfuerzo
+  --------+------------------------------------------------+------------+---------
+  v3.0    | Pestaña Quizzes Opción B (CRUD+CSV/JSON/Aiken) | MEDIA      | 4-5 días
+  v3.0    | Disparadores neurocognitivos + fix timer error | BAJA-MEDIA | 1.5-2 d
+  v3.0    | Listeners teclado/táctil + quitar coords (x,y) | BAJA       | 1 día
+  v3.0    | Accesibilidad modal WCAG + clases Bootstrap 5  | BAJA       | 1-2 días
+  v3.0    | Desacoplar nota sumativa de atención (config.) | BAJA       | 1 día
+  v3.1    | Imágenes y visor PDF integrado (`maxfiles`)    | MEDIA      | 4-6 días
+  v3.1    | ONNX/NumPy sin Pandas + threadpool + lock deps | MEDIA      | 3-5 días
+  v3.1    | Agregación SQL en `analytics.py` + Alembic     | MEDIA      | 4-5 días
+  v3.1    | Endpoints LOPDP en FastAPI + cron sync/nonces  | MEDIA      | 4-6 días
+  v3.1    | Importar desde Banco de Preguntas de Moodle    | MEDIA-ALTA | 5-8 días
+  v4.0    | Redis (caché/rate-limit/cola) + PgBouncer +    | ALTA       | 3-5 sem
+          | TimescaleDB/particionado + retención 30 días   |            |
+  v4.0    | Multi-tenant (`site_id`) + matriz Moodle/MySQL | ALTA       | 3-4 sem
+  v4.0    | MLOps: recalibrar modelo con datos reales      | ALTA       | 4-6 sem
+  v4.0    | Observabilidad (Prometheus/Grafana/logs JSON)  | MEDIA-ALTA | 2-3 sem
+  v5.0    | Soporte nativo Moodle Mobile App / LTI 1.3     | MUY ALTA   | 6-10 sem
+  v5.0    | Repetición espaciada inter-sesión (SM-2/FSRS)  | ALTA       | 3-5 sem
+================================================================================

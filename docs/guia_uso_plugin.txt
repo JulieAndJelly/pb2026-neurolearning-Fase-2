@@ -1,173 +1,63 @@
 ﻿================================================================================
-NEUROLEARN - GUÍA DE INSTALACIÓN, CONFIGURACIÓN Y USO DEL PLUGIN MOODLE
-MOD_NEUROLEARN (FASE 2 V3)
+NEUROLEARN v3.0 — GUÍA DE INSTALACIÓN, CONFIGURACIÓN Y USO DEL PLUGIN
+MOD_NEUROLEARN (Build 2026121500 — Moodle 4.3+ / 5.x + FastAPI ML)
 ================================================================================
-Autor: Equipo NeuroLearn - PoliByte Innovation Challenge 2026
-Compatibilidad: Moodle 4.1 LTS / 4.2 / 4.3 / 4.4 / 4.5 / 5.x | PHP 8.1+
-Microservicio Requerido: NeuroLearn FastAPI ML Engine (Python 3.11)
 
+1. INSTALACIÓN Y ACTUALIZACIÓN
 --------------------------------------------------------------------------------
-1. DESCRIPCIÓN DEL PLUGIN Y OBJETIVO PEDAGÓGICO
---------------------------------------------------------------------------------
-'mod_neurolearn' es un Módulo de Actividad oficial para Moodle que transforma lecturas 
-estáticas en experiencias de neuroaprendizaje adaptativo asistido por Inteligencia Artificial.
-Mientras el estudiante lee el contenido dentro de Moodle, un colector pasivo en JavaScript AMD 
-captura microinteracciones cinemáticas del cursor y teclado cada 5 segundos y las remite al 
-backend local de FastAPI.
+A) Con Docker Compose (entorno local / demostración):
+   1. Copie `.env.example` a `.env` y defina secretos fuertes en
+      `MOODLE_NEUROLEARN_SECRET_KEY` y `JWT_SECRET_KEY`.
+   2. Regenere el paquete si modificó código: `python src/scripts/package_plugin.py`.
+   3. Levante el stack: `docker compose up -d --build`.
+   4. Si ya tenía un volumen previo o desea asegurar permisos de escritura en
+      `moodledata`, ejecute:
+      `docker compose exec -u root moodle_app sh /opt/neurolearn-scripts/fix_moodle_permissions.sh`
+   5. (Opcional) Siembra demo (curso, actividad, 3 quizzes Tema X y alumno):
+      `docker compose exec -u daemon moodle_app php /opt/neurolearn-scripts/seed_demo.php`
 
-Cuando el clasificador de Machine Learning ('attention_model.pkl') detecta un lapso de 
-fatiga cognitiva o baja atención, el plugin despliega automáticamente sobre Moodle un 
-estímulo interactivo de 'Active Recall' (microquiz adaptativo) para reactivar la corteza 
-prefrontal, sincronizando en tiempo real el desempeño tanto en la base de datos de analítica 
-como en el Libro de Calificaciones oficial de Moodle (Gradebook).
+B) En un servidor Moodle institucional (Web UI):
+   1. Administración del sitio > Extensiones > Instalar extensiones.
+   2. Suba `mod_neurolearn.zip` (raíz `neurolearn/`, permisos `0644`).
+   3. Ejecute la actualización de base de datos (crea/migra `mdl_neurolearn`,
+      `mdl_neurolearn_grades` y `mdl_neurolearn_questions`) y purgue cachés.
 
---------------------------------------------------------------------------------
-2. INSTALACIÓN EN CUALQUIER PLATAFORMA MOODLE EN PRODUCCIÓN
---------------------------------------------------------------------------------
-El código del plugin reside de forma completamente desacoplada en la carpeta:
-'/moodle-plugin/mod_neurolearn' y cuenta con un script de empaquetado 'package_plugin.py'
-que genera 'mod_neurolearn.zip' listo para distribución.
-
-OPCIÓN A: Instalación Vía Interfaz Web de Moodle (Recomendada)
-1. Inicie sesión en Moodle con una cuenta de Administrador del Sitio.
-2. Vaya a: Administración del sitio > Extensiones > Instalar extensiones.
-3. Arrastre y suelte el archivo 'mod_neurolearn.zip' ubicado en '/moodle-plugin/'.
-4. Haga clic en 'Instalar extensión desde archivo ZIP'.
-5. Moodle ejecutará las validaciones de estructura y mostrará 'Validación superada'.
-6. Haga clic en 'Actualizar base de datos de Moodle ahora'.
-
-OPCIÓN B: Instalación Directa en Servidor (Vía Terminal / Docker / SSH)
-1. Copie la carpeta 'mod_neurolearn' dentro del directorio de plugins de su servidor Moodle
-   (en Moodle 5.1+ el docroot está en 'public/', por lo que la ruta es public/mod):
-   cp -r moodle-plugin/mod_neurolearn /var/www/html/public/mod/
-2. Asegúrese de que los permisos pertenezcan al usuario del servidor web (ej. www-data o daemon):
-   chown -R www-data:www-data /var/www/html/public/mod/neurolearn
-   chmod -R 755 /var/www/html/public/mod/neurolearn
-3. Ejecute la migración de base de datos desde la consola CLI:
-   php admin/cli/upgrade.php --non-interactive
-
---------------------------------------------------------------------------------
-3. CONFIGURACIÓN GLOBAL DEL SITIO (ADMINISTRADOR DE MOODLE)
+2. CONFIGURACIÓN GLOBAL (ADMINISTRADOR)
 --------------------------------------------------------------------------------
 Ruta: Administración del sitio > Extensiones > Módulos de actividad > NeuroLearn Adaptativo
+  - URL de la API (Cliente): `http://localhost:8010` (o dominio HTTPS en producción).
+  - URL Interna de la API (Servidor): `http://neurolearn_api:8000` (validada con
+    `PARAM_RAW_TRIMMED` para admitir hostnames internos Docker/K8s).
+  - Clave Secreta Compartida (HMAC): idéntica a `MOODLE_NEUROLEARN_SECRET_KEY`.
+  - Identificador de Sitio (`site_id`): `default` (o ej. `espoch-grado` en multi-sede).
+  - Habilitar Seguimiento a Docentes: desmarcado (`0`) por defecto.
+  - Frecuencia de Envío de Lotes: `5000` ms.
 
-1. URL de la API NeuroLearn (Cliente / Navegador):
-   - Dirección pública del microservicio FastAPI accesible por el navegador del estudiante.
-   - En desarrollo local: 'http://localhost:8010'
-   - En producción institucional: 'https://api-neurolearn.tuuniversidad.edu.ec'
-
-2. URL Interna de la API NeuroLearn (Servidor a Servidor):
-   - Dirección privada para peticiones cURL desde PHP dentro de redes Docker/Kubernetes.
-   - En desarrollo Docker: 'http://neurolearn_api:8000'
-   - En servidores independientes: 'http://127.0.0.1:8010'
-
-3. Clave Secreta Compartida (HMAC-SHA256):
-   - Clave criptográfica para la firma de handshakes y validación anti-tampering.
-   - Debe ser idéntica a 'MOODLE_NEUROLEARN_SECRET_KEY' en el backend FastAPI.
-
-4. Frecuencia de Envío de Lotes (Batch Interval):
-   - Valor en milisegundos para el despacho de telemetría (Por defecto: 5000 ms = 5s).
-
+3. USO DOCENTE: LECTURA Y PESTAÑA DE QUIZZES PERSONALIZADOS (TEMA X)
 --------------------------------------------------------------------------------
-4. DISCRIMINACIÓN ESTRICTA: ¿CÓMO SE GARANTIZA QUE SOLO RASTREE AL ALUMNO?
+1. En un curso con modo edición activo: *Añadir actividad o recurso > NeuroLearn Adaptativo*.
+2. Configure: Título, Contenido de lectura, Tiempo mínimo (ej. 60 s), Umbral de
+   atención (recomendado `0.40`), Origen de preguntas (`Solo preguntas personalizadas`),
+   Tiempo de espera post-quiz (recomendado `90`–`120` s), Máximo de microquices
+   por sesión (defecto `4`), Permitir repetición (desmarcado) y Nota máxima.
+3. Abra la pestaña **"Quizzes (Active Recall)"** (o el botón *Gestionar Quizzes*):
+   - Agregue 1 o varios quizzes manualmente (*Nueva pregunta*), o
+   - Importe un archivo plano (**CSV** con `,` o `;`, **JSON** o texto **Aiken**)
+     descargando primero una plantilla de ejemplo y revisando la vista previa.
+   - Si FastAPI no estuviera disponible al guardar, Moodle guarda las preguntas
+     localmente y las sincroniza automáticamente (al abrir la actividad o vía
+     tarea programada cada 15 minutos).
+4. Consulte métricas reales de la cohorte y por estudiante en **Dashboard Analítico**.
+
+4. EXPERIENCIA DEL ESTUDIANTE Y CIERRE DE SESIÓN
 --------------------------------------------------------------------------------
-Uno de los requisitos más críticos del modelo de Machine Learning es NO contaminar las 
-inferencias con los patrones motores de docentes, coordinadores o administradores.
-
-NeuroLearn resuelve esto a nivel de kernel de Moodle mediante capabilities:
-1. Capability 'mod/neurolearn:betracked':
-   - Asignada exclusivamente al arquetipo 'student' ('CAP_ALLOW').
-   - Bloqueada explícitamente para 'teacher', 'editingteacher' y 'manager' ('CAP_PREVENT').
-2. Verificación en Tiempo de Ejecución ('view.php'):
-   - Antes de inyectar scripts o solicitar tokens, el sistema evalúa:
-     \ = has_capability('mod/neurolearn:betracked', \);
-   - Si un DOCENTE o ADMINISTRADOR abre la actividad:
-     * El script JS 'event_tracker.js' NUNCA es cargado en la página.
-     * Cero peticiones de red o tokens son emitidos hacia la API de analítica.
-     * Se despliega un banner informativo de 'Modo Docente / Vista Previa' con acceso 
-       directo al Dashboard de Analítica ('report.php').
-3. Ajuste Opcional de Auditoría:
-   - En 'settings.php', la opción 'Habilitar Seguimiento a Docentes' ('track_teachers') 
-     permanece DESMARCADA por defecto (0), asegurando la pureza de los datos cognitivos.
-
---------------------------------------------------------------------------------
-5. GUÍA DEL DOCENTE: CREACIÓN Y GESTIÓN DE ACTIVIDADES
---------------------------------------------------------------------------------
-1. Ingrese a su curso en Moodle y active el 'Modo de edición'.
-2. Haga clic en 'Añadir una actividad o un recurso' y seleccione 'NeuroLearn Adaptativo' (icono de cerebro).
-3. Parámetros del Formulario:
-   - Nombre: Título de la lectura (ej. "Potenciación a Largo Plazo y Memoria").
-   - Contenido Educativo: Redacte o pegue el texto completo para el alumno.
-   - Tiempo Mínimo de Lectura: Tiempo sugerido en segundos (ej. 120s).
-   - Sensibilidad / Umbral de Baja Atención:
-     * 0.40 (Recomendado): Balance óptimo entre asimilación y reactivación cognitiva.
-     * 0.25 (Tolerante): Dispara intervenciones solo ante fatiga severa.
-     * 0.55 (Sensible): Detecta fluctuaciones leves en la atención.
-   - Calificación: Configure la nota máxima (ej. 100 puntos) para el Gradebook.
-4. Guarde y visualice la actividad.
-
---------------------------------------------------------------------------------
-6. EXPERIENCIA DEL ESTUDIANTE Y CICLO DE ACTIVE RECALL
---------------------------------------------------------------------------------
-- Al ingresar el estudiante, visualiza el indicador:
-  'Sesión Activa: Su concentración está siendo asistida por NeuroLearn en tiempo real.'
-- El estudiante lee el contenido de forma natural.
-- Si el modelo detecta baja atención continua (score < umbral durante 5s):
-  * Se abre un modal flotante no intrusivo ('Active Recall: Reactiva tu concentración').
-  * Presenta un microquiz de opción múltiple sobre el tema.
-  * Al responder, recibe retroalimentación inmediata (explicación del concepto).
-  * El modal se cierra suavemente y la lectura continúa con la atención restablecida.
-- Al terminar, el estudiante pulsa 'Completar y Guardar Sesión', registrando su calificación 
-  final ponderada en el Libro de Calificaciones de Moodle.
-
---------------------------------------------------------------------------------
-7. DASHBOARD DE ANALÍTICA DOCENTE (REPORT.PHP)
---------------------------------------------------------------------------------
-Al acceder al botón 'Ver Dashboard Analítico', el docente obtiene:
-- Métricas KPI: Total de alumnos evaluados, promedio de atención grupal (%), microquices 
-  disparados y porcentaje de retención cognitiva.
-- Curva Temporal de Atención: Gráfica cronológica que muestra los momentos exactos de la 
-  lectura donde la cohorte presentó caídas de atención o fatiga mental.
-- Desglose por Estudiante: Tabla con el promedio de atención individual, microquices 
-  respondidos/acertados y la nota asentada en el Libro de Calificaciones.
-
---------------------------------------------------------------------------------
-8. PROBLEMAS FRECUENTES DE IMPLEMENTACIÓN EN PLATAFORMAS MOODLE EN PRODUCCIÓN
---------------------------------------------------------------------------------
-Al integrar este plugin en un campus universitario con Moodle ya operativo en producción, 
-deben considerarse los siguientes factores técnicos críticos:
-
-1. Políticas de Seguridad de Contenido (CSP) y HTTPS:
-   - Problema: En Moodle bajo HTTPS con cabeceras estrictas, las peticiones fetch() a la 
-     API FastAPI pueden ser bloqueadas si la API no cuenta con certificado SSL o no está 
-     declarada en 'connect-src'.
-   - Solución: Configurar un reverse proxy (ej. Nginx o Traefik) con HTTPS para FastAPI 
-     (ej. 'https://neuroapi.universidad.edu.ec') e incluirlo en la directiva CSP de Moodle.
-
-2. Restricciones CORS (Cross-Origin Resource Sharing):
-   - Problema: Si el dominio de Moodle ('campus.universidad.edu.ec') no está registrado en 
-     los orígenes permitidos de FastAPI, el navegador bloqueará las peticiones de telemetría.
-   - Solución: Añadir el dominio institucional exacto de Moodle a la variable 'CORS_ORIGINS' 
-     del archivo '.env' del backend.
-
-3. Versión y Compatibilidad del Motor de Base de Datos:
-   - Problema: Moodle 5.3+ exige PostgreSQL 17+ o MariaDB 10.11+. Si la infraestructura 
-     institucional ejecuta versiones antiguas, Moodle rechazará la ejecución.
-   - Solución: Verificar que el motor de base de datos cumpla con la matriz de soporte de Moodle. 
-     (Las tablas analíticas de NeuroLearn residen en un Postgres independiente para no cargar a Moodle).
-
-4. Purga Obligatoria de Cachés tras Instalación:
-   - Problema: Servidores con Opcache, Memcached o Redis pueden mantener cacheadas las 
-     definiciones antiguas de capabilities y módulos AMD, provocando que el tracker no se active.
-   - Solución: Ejecutar inmediatamente tras la instalación:
-     php admin/cli/purge_caches.php
-
-5. Alta Concurrencia Estudiantil (Escenario 1 a N de la ESPOCH):
-   - Problema: Si cientos de estudiantes rinden una lectura simultáneamente, miles de peticiones 
-     por minuto llegan a FastAPI.
-   - Solución: NeuroLearn implementa inserciones en bloque (bulk insert), pool de conexiones 
-     asíncronas en asyncpg, debouncing en cliente y retención de modelos en RAM, blindando 
-     completamente la base de datos de Moodle contra saturación de I/O.
-================================================================================
-FIN DE GUIA_USO_PLUGIN.TXT
+- Solo usuarios con `mod/neurolearn:betracked` (estudiantes) son monitorizados.
+- El sistema exige baja atención sostenida (3 ventanas = 15 s) tras superar el
+  tiempo mínimo de lectura, mostrando una pregunta exclusiva del Tema X con
+  opciones barajadas y sin ninguna alternativa pre-marcada.
+- Mientras el modal está abierto el tracker se pausa; al cerrarlo otorga 20 s de
+  re-orientación y respeta el descanso post-respuesta configurado (+50% progresivo).
+- Al terminar la lectura, el estudiante pulsa **Completar y Guardar Sesión**:
+  puede guardar y salir aunque haya respondido 0, 1 o N quizzes (cualquier quiz
+  pendiente se cierra como ignorado) y su nota se registra en el Gradebook de Moodle.
 ================================================================================

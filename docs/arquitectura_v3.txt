@@ -1,0 +1,95 @@
+================================================================================
+NEUROLEARN v3.0 — ARQUITECTURA, TOPOLOGÍA Y ESTRUCTURA ACTUALIZADA
+PLUGIN MOODLE `mod_neurolearn` (Build 2026121500) + BACKEND FASTAPI ML (v3.0.0)
+================================================================================
+Fecha          : 2026-12-02
+Línea base     : Versión 3.0 (Opción B: Quizzes Personalizados Planos por Tema X,
+                 sin IA generativa ni RAG + Motor de Disparo Neurocognitivo)
+================================================================================
+
+1. TOPOLOGÍA DE SERVICIOS DOCKER (`docker-compose.yml`)
+--------------------------------------------------------------------------------
+  Servicio        | Imagen / Stack                 | Puerto Host | Persistencia
+  ----------------+--------------------------------+-------------+---------------------
+  moodle_db       | postgres:17-alpine             | interno     | moodle_db_data
+  moodle_app      | cloudtooling/moodle:latest     | 8090 / 8443 | moodle_data +
+                  | (Moodle 5.x, PHP 8.1+/Apache)  |             | moodle_moodledata
+  neurolearn_db   | postgres:15-alpine             | 5440        | neurolearn_db_data
+  neurolearn_api  | Python 3.11 + FastAPI/Uvicorn  | 8010 ->8000 | RAM (attention_model.pkl)
+
+  Red dual:
+  - PHP Server-to-Server (`api_client.php`): `http://neurolearn_api:8000` (validado
+    con `PARAM_RAW_TRIMMED`, firma HMAC-SHA256 + nonces persistentes en `auth_nonces`).
+  - Navegador Cliente (`event_tracker.js`, `active_recall_modal.js`): `http://localhost:8010`
+    (JWT Bearer efímero de 2 h validado por claims `session_id`, `user_id`, `activity_id`, `course_id`).
+
+2. ARQUITECTURA DE QUIZZES PERSONALIZADOS (OPCIÓN B — SIN IA GENERATIVA NI RAG)
+--------------------------------------------------------------------------------
+  - Fuente de verdad en Moodle: tabla `mdl_neurolearn_questions` respaldada y
+    restaurada en cursos `.mbz` (`backup/moodle2/*`).
+  - Pestaña nativa por actividad: `quizzes.php` (integrada vía
+    `neurolearn_extend_settings_navigation()` en `lib.php`, capability `mod/neurolearn:manage`).
+    Permite 1 o varios quizzes por Tema X vía CRUD manual o importación plana
+    **CSV (`,`/`;`), JSON o Aiken** con vista previa (*dry-run*) y plantillas.
+  - Sincronización HMAC: `PUT /api/v1/activities/{activity_id}/quizzes/sync`
+    firmado con `X-NeuroLearn-Body-Sha256` + `site_id` (soporte multi-campus).
+  - Mitigación de fallos/restores: bandera `quizzes_sync_pending`, auto-reintento
+    en `view.php`, botón manual en `quizzes.php`, Scheduled Task cada 15 min
+    (`classes/task/sync_pending_quizzes.php`) y *soft-delete* (`activo=False`)
+    en FastAPI para preservar historial de `intervenciones`.
+
+3. MOTOR DE TELEMETRÍA Y DISPARO NEUROCOGNITIVO (v3)
+--------------------------------------------------------------------------------
+  - Modelo ML en RAM (`attention_model.pkl`): `StandardScaler` +
+    `RandomForestClassifier(n_estimators=80, max_depth=10)` sobre 5 features:
+    `[tiempo_inactividad_seg, frecuencia_clicks, velocidad_scroll_px_s,
+    tiempo_permanencia_seg, cambios_pestana]`.
+  - Colector pasivo (`event_tracker.js`): captura `scroll`, `click` (sin coords
+    `x/y`), `mousemove`, `keydown` (navegación), `touch`/`touchmove` y
+    `visibilitychange` cada 5 s; solo para `mod/neurolearn:betracked` (alumnos).
+  - Reglas de disparo (`neuro_engine.py`):
+    1. Pausa durante modal abierto (`isModalOpen`) + gracia 20 s tras cierre.
+    2. Cooldown real medido desde `Intervencion.fecha_respuesta` (defecto 90 s)
+       con backoff progresivo +50% (90 s -> 135 s -> 180 s).
+    3. Histéresis de 3 ventanas consecutivas (15 s sostenidos) bajo `attention_threshold`.
+    4. Tope `max_interventions` (defecto 4) y no repetición (`allow_repeat_questions=0`).
+    5. Modal (`active_recall_modal.js`): baraja opciones (Fisher-Yates), nunca
+       pre-marca ninguna alternativa y cumple foco WCAG (`role="dialog"`).
+    6. Cierre de sesión (`finishSession()` -> `mod_neurolearn_finalize_session`):
+       permite guardar y salir con 0, 1 o N quizzes respondidos (marca pendientes
+       como `ignorada`), idempotente y sincroniza Gradebook (`mdl_grade_grades`).
+
+4. ESTRUCTURA ACTUAL DEL REPOSITORIO
+--------------------------------------------------------------------------------
+  /
+  ├── docker-compose.yml                # Stack 4 servicios + moodle_moodledata
+  ├── .env.example                      # Plantilla de entorno y NEUROLEARN_SITE_ID
+  ├── mod_neurolearn.zip                # ZIP instalable v3.0 (raíz neurolearn/, 0644)
+  ├── README.md                         # Documentación principal
+  ├── scripts/
+  │   ├── seed_demo.php                 # Crea curso, actividad, 3 quizzes Tema X y alumno
+  │   └── fix_moodle_permissions.sh     # Corrige permisos moodledata/plugin y ejecuta CLI como daemon
+  ├── src/
+  │   ├── scripts/package_plugin.py     # Empaquetador oficial con verificación AMD y 0644
+  │   ├── backend/app/
+  │   │   ├── main.py                   # Lifespan ML en RAM + /health v3.0.0 (chequea BD)
+  │   │   ├── core/                     # config.py, database.py, security.py, seed.py
+  │   │   ├── models/analytics_models.py# sesiones, eventos, attention_scores, quizzes, intervenciones, auth_nonces
+  │   │   ├── schemas/                  # event_schemas.py, moodle_schemas.py, quiz_schemas.py
+  │   │   ├── services/                 # feature_extractor.py, neuro_engine.py
+  │   │   └── api/v1/endpoints/         # moodle_auth, events, interventions, sessions, analytics, quizzes
+  │   └── moodle-plugin/mod_neurolearn/
+  │       ├── version.php (2026121500), lib.php, mod_form.php, view.php, report.php,
+  │       │   quizzes.php, index.php, settings.php, styles.css
+  │       ├── db/                       # install.xml, upgrade.php, access.php, services.php, events.php, tasks.php
+  │       ├── classes/                  # api_client, quiz_manager, quiz_importer, observer,
+  │       │                             # external/finalize_session, form/*, task/sync_pending_quizzes,
+  │       │                             # event/*, privacy/provider
+  │       ├── backup/moodle2/           # Backup/restore incluyendo neurolearn_questions
+  │       ├── amd/{src,build}/          # event_tracker, active_recall_modal, dashboard_widget
+  │       └── lang/{es,en}/neurolearn.php (172 claves en paridad 100%)
+  ├── tests/
+  │   ├── test_fase_2_integration.py    # PI-01 a PI-04 (stack Docker vivo)
+  │   └── test_v3_custom_quizzes.py     # PI-04 a PI-10 (embebido o live)
+  └── docs/                             # Documentación vigente v3 + EQUIPO.md + arquitectura.png
+================================================================================

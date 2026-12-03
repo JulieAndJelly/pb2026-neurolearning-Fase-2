@@ -1,0 +1,182 @@
+================================================================================
+NEUROLEARN v3 — PLANIFICACIÓN PARA ORQUESTADOR (CONCISA Y EJECUTABLE)
+BASE ACTUAL: commit fef6982 (Moodle mod_neurolearn v2.1 + FastAPI + PostgreSQL)
+META v3    : Pestaña de Quizzes Personalizados por Actividad (Opción B, plano,
+             sin IA ni RAG) + Disparadores con Tiempos Neurocognitivos + 100%
+             Funcionalidad (Backup/Restore, Gradebook, ZIP)
+================================================================================
+
+1. VEREDICTO: FACTIBILIDAD, "¿SE PUEDE IMPLEMENTAR YA?" Y RIESGOS DE OPCIÓN B
+--------------------------------------------------------------------------------
+- ¿SE PUEDE IMPLEMENTAR YA?
+  SÍ. Sobre el commit `fef6982` (que ya corrigió `internal_api_url` con
+  `PARAM_RAW_TRIMMED` y el manejo de error al finalizar sesión) la base está
+  lista. La tubería de entrega (`QuizOptionPayload`, `active_recall_modal.js`,
+  `/interventions/respond`) ya opera con JSON plano; solo falta desacoplar los
+  quizzes por actividad y corregir el motor de disparo.
+- FACTIBILIDAD: 95% (Alta) | ESFUERZO:
+  * MVP operativo (Opción B + pestaña CRUD/CSV/JSON + fix disparadores): 18-24 h (2-3 días).
+  * v3 completa (+ Aiken + backup/restore `.mbz` + upgrade + PI-05..PI-09): 30-40 h (4-5 días).
+
+- ARQUITECTURA ELEGIDA — OPCIÓN B (Moodle Fuente de Verdad + Sync HMAC + Backups):
+  * Moodle almacena 1 o varios quizzes por cada actividad (Tema X) en nueva tabla
+    `mdl_neurolearn_questions` y los respalda/restaura en `.mbz` (`backup/moodle2`).
+  * Al guardar/importar/editar/restaurar, PHP (`api_client.php`) sincroniza por
+    HMAC-SHA256 hacia FastAPI: `PUT /api/v1/activities/{activity_id}/quizzes/sync`.
+  * FastAPI mantiene copia en `neurolearn_db.quizzes` filtrada por
+    `moodle_activity_id` (mantiene inferencia < 25 ms sin tocar Moodle DB).
+
+- ¿QUÉ PROBLEMAS GENERARÍA LA OPCIÓN B? (Y SU MITIGACIÓN EN EL PLAN)
+  1. Desincronización Moodle <-> FastAPI si la API está caída al guardar:
+     -> Mitigación: bandera `quizzes_sync_pending = 1` en `mdl_neurolearn` +
+        reintento automático al abrir `view.php` y botón "Re-sincronizar" en la pestaña.
+  2. Cambio de `activity_id` al duplicar o restaurar un curso `.mbz`:
+     -> Mitigación: `restore_neurolearn_stepslib.php` restaura las preguntas bajo
+        el nuevo `neurolearn_id` y marca `quizzes_sync_pending = 1`.
+  3. Integridad histórica si el docente borra/edita preguntas ya respondidas:
+     -> Mitigación: soft-delete (`activo = False`) en `neurolearn_db.quizzes`,
+        nunca `DELETE` físico cuando existen `intervenciones` vinculadas.
+  4. Doble esquema de BD (XMLDB en Moodle + SQLAlchemy en FastAPI):
+     -> Mitigación: contrato único congelado en Fase 0 + `db/upgrade.php` +
+        migración idempotente en `database.py`.
+  5. Errores de codificación CSV en Windows/Excel (UTF-8 BOM / Windows-1252 / `;`):
+     -> Mitigación: detector de BOM/delimitador y vista previa (dry-run) antes de guardar.
+
+
+2. ESPECIFICACIÓN DE CAMBIOS CLAVE DE VERSIÓN 3
+--------------------------------------------------------------------------------
+2.1 Pestaña de Quizzes Personalizados por Actividad (Tema X — 0 IA, 0 RAG)
+  - Integración nativa en navegación secundaria de Moodle 4.3+/5.x:
+    * Añadir `neurolearn_extend_settings_navigation()` en `lib.php` agregando la
+      pestaña/enlace **"Quizzes (Active Recall)"** -> `mod/neurolearn/quizzes.php?id={cmid}`
+      (solo visible con `mod/neurolearn:manage`), además de acceso rápido desde
+      `view.php` (banner docente) y `report.php`.
+  - Funcionalidades dentro de `quizzes.php`:
+    * Permite asociar **1 o varios quizzes** a cada actividad de lectura (Tema X).
+    * CRUD manual (`question_form.php`): pregunta, 2-6 opciones, índice correcto
+      (`0..N-1`), explicación, dificultad (`Facil`/`Media`/`Dificil`), subtema,
+      orden y estado activo/inactivo.
+    * Importador plano (`import_form.php` + `quiz_importer.php`): CSV (`,`/`;`),
+      JSON y texto plano Aiken, con plantillas descargables y vista previa.
+    * Estado de sincronización con FastAPI + botón "Sincronizar ahora".
+  - Nuevos campos en `mod_form.php` (por actividad):
+    * `quiz_source_mode`: `custom_only` (defecto: solo preguntas Tema X; si hay 0,
+      no interrumpe con preguntas genéricas) o `custom_with_fallback`.
+    * `cooldown_seconds`: tiempo de espera post-quiz (defecto **90 s**, rango 60-600 s).
+    * `max_interventions`: tope por sesión (defecto **4**, rango 1-15).
+    * `allow_repeat_questions`: `0` por defecto (no repetir preguntas en la sesión).
+
+2.2 Cambios en Disparadores de Quizzes (Tiempos Recomendados por Neurociencia)
+  Fundamento neurocognitivo (Sweller / Carga Cognitiva + Task-Switching + LTP):
+  - Tras una interrupción forzada, el cerebro tarda **15-25 s** solo en retomar
+    el hilo semántico; interrumpir cada 30 s fragmenta la memoria de trabajo.
+  - Reglas exactas de disparo en v3:
+    1. **Colchón inicial**: respetar `min_reading_time` antes del 1er quiz.
+    2. **Pausa del tracker durante modal**: `event_tracker.js` pausa envío de
+       lotes mientras el modal está abierto (`isModalOpen = true`).
+    3. **Gracia de re-orientación post-cierre**: al cerrar modal (`onClose`),
+       reiniciar `lastActivityTime = Date.now()`, limpiar `currentBatchEvents` y
+       aplicar **20 s** de gracia local para retomar lectura.
+    4. **Período refractario (Cooldown) REAL post-respuesta + Backoff progresivo**:
+       * Medir desde `Intervencion.fecha_respuesta` (NO desde `fecha` de creación!).
+       * Base recomendada: **90 s** (rango 90-120 s) tras el 1er quiz, con backoff:
+         `cooldown_efectivo = cooldown_base * (1 + 0.5 * (respondidas - 1))`
+         (ej. 90 s -> 135 s -> 180 s).
+    5. **Corregir bug de umbral (`neuro_engine.py:58`)**: cambiar condición `OR`
+       implícita por `if attention_score >= threshold: return False`.
+    6. **Histéresis sostenida**: exigir **3 lotes consecutivos (15 s continuos)**
+       bajo el umbral antes de disparar (evita disparos por pausas de 2.5 s).
+    7. **Umbral de inactividad + teclado/táctil**: subir trigger sintético de
+       `inactividad` en `event_tracker.js` de `2500 ms` a `4500 ms`, sumar
+       listeners pasivos `keydown`, `touchstart`, `touchmove` y suavizar la
+       penalización de `total_active < 3` en `feature_extractor.py`.
+    8. **Tope y no repetición**: respetar `max_interventions` y `allow_repeat_questions=False`.
+
+2.3 Ajustes para Garantizar 100% Funcionalidad del Plugin (Incluyendo `fef6982`)
+  - Conservar `PARAM_RAW_TRIMMED` en `settings.php` y el manejo de error de
+    `finalize_session` de `fef6982`.
+  - **Bug detectado en `fef6982` (`event_tracker.js:193,232,265`)**: cuando falla
+    `finalize_session` (ej. `session_too_short`), el botón se reactiva pero
+    `timerId` quedó detenido por `clearInterval(timerId)` y nunca se reinicia.
+    En v3: reiniciar `timerId = setInterval(dispatchBatch, interval)` en el catch
+    y en el bloque `else` de error para que `tiempo_activo_seg` siga sumando.
+  - Actualizar `backup/moodle2/` para respaldar/restaurar `neurolearn_questions`
+    y nuevas columnas de `neurolearn`.
+  - Actualizar `db/upgrade.php` y `version.php` (subir build a `2026121500`).
+  - Actualizar `lang/es/neurolearn.php` y `lang/en/neurolearn.php` con paridad 100%.
+  - Mantener sincronizados `amd/src/*.js` y `amd/build/*.min.js`, y regenerar
+    `mod_neurolearn.zip` con `python src/scripts/package_plugin.py`.
+
+
+3. PLAN DE TAREAS PARA EL ORQUESTADOR (FASES Y ARCHIVOS EXACTOS)
+--------------------------------------------------------------------------------
+FASE 0 — Contrato (1 h | Orquestador)
+  [V3-01] Congelar payload JSON + canónico HMAC de `PUT /api/v1/activities/{id}/quizzes/sync`:
+          `sync_quizzes:{activity_id}:{course_id}:{sha256_body}:{timestamp}:{nonce}`.
+
+FASE 1 — Backend FastAPI + Motor de Disparo Neurocognitivo (6-8 h | Subagente Backend)
+  Archivos: `analytics_models.py`, `database.py`, `security.py`, `event_schemas.py`,
+            `quiz_schemas.py` (nuevo), `endpoints/quizzes.py` (nuevo), `router.py`,
+            `services/neuro_engine.py`, `services/feature_extractor.py`,
+            `endpoints/events.py`, `endpoints/interventions.py`.
+  [V3-02] Columnas nuevas: `Quiz(moodle_activity_id, moodle_question_id, correct_index, activo)`
+          y `Intervencion(fecha_respuesta)` + migración idempotente en `database.py`.
+  [V3-03] Endpoint `PUT /api/v1/activities/{id}/quizzes/sync` con HMAC, anti-replay
+          (`auth_nonces`), validación Pydantic y upsert/soft-delete atómico.
+  [V3-04] Reescribir `evaluate_intervention_trigger`: filtrado por `activity_id`
+          y `quiz_source_mode`, cooldown desde `fecha_respuesta` + backoff, fix
+          del umbral, histéresis de 3 ventanas, `max_interventions`, no repetición.
+  [V3-05] Actualizar `/interventions/respond` para persistir `fecha_respuesta = utcnow()`.
+  [V3-06] Suavizar heurística de `tiempo_inactividad_seg` en `feature_extractor.py`.
+
+FASE 2 — Plugin Moodle: Pestaña Quizzes Opción B + Config + Upgrade (10-12 h | Subagente Moodle)
+  Archivos: `version.php`, `db/install.xml`, `db/upgrade.php`, `lib.php`,
+            `mod_form.php`, `view.php`, `report.php`, `classes/api_client.php`,
+            `classes/quiz_manager.php` (nuevo), `classes/quiz_importer.php` (nuevo),
+            `classes/form/question_form.php` (nuevo), `classes/form/import_form.php` (nuevo),
+            `quizzes.php` (nuevo), `lang/es/neurolearn.php`, `lang/en/neurolearn.php`.
+  [V3-07] XMLDB + `upgrade.php`: tabla `neurolearn_questions` y columnas nuevas en
+          `neurolearn` (`quiz_source_mode`, `cooldown_seconds`, `max_interventions`,
+          `allow_repeat_questions`, `quizzes_sync_pending`).
+  [V3-08] Pestaña Moodle (`neurolearn_extend_settings_navigation` en `lib.php`) +
+          `quizzes.php` con CRUD manual, importador CSV/JSON/Aiken, plantillas y
+          dry-run preview (protegido por `mod/neurolearn:manage` + `sesskey`).
+  [V3-09] `api_client::sync_activity_quizzes()` + auto-reintento en `view.php` si
+          `quizzes_sync_pending == 1` + limpieza en `neurolearn_delete_instance()`.
+  [V3-10] `mod_form.php` con nuevos parámetros neurocognitivos y validaciones.
+
+FASE 3 — Frontend AMD + Backup/Restore `.mbz` (5-6 h | Subagente Frontend + Moodle)
+  Archivos: `amd/src/event_tracker.js`, `amd/src/active_recall_modal.js`,
+            `amd/build/*.min.js`, `backup/moodle2/backup_neurolearn_stepslib.php`,
+            `backup/moodle2/restore_neurolearn_stepslib.php`.
+  [V3-11] `event_tracker.js`: pausa con modal abierto, gracia 20 s post-cierre,
+          umbral inactividad 4500 ms, listeners teclado/táctil, y fix de reinicio
+          de `timerId` cuando falla `finalize_session`.
+  [V3-12] `active_recall_modal.js`: callback `onClose`, accesibilidad básica
+          (`role="dialog"`, `aria-modal="true"`, foco por teclado).
+  [V3-13] Backup/Restore de `neurolearn_questions` + `quizzes_sync_pending = 1`
+          al restaurar. Regenerar `amd/build/*.min.js`.
+
+FASE 4 — QA, Pruebas Automatizadas y Empaquetado ZIP (4-5 h | Subagente QA)
+  Archivos: `tests/test_v3_custom_quizzes.py` (nuevo), `mod_neurolearn.zip`.
+  [V3-14] Suite `PI-05..PI-09`: sync HMAC, aislamiento Tema X/Y, `custom_only`
+          vacío, cooldown real post-respuesta (demora 35 s), backoff, histéresis
+          y `max_interventions`.
+  [V3-15] Validaciones sintácticas (`ast.parse`, `node --check`, `php -l` en
+          contenedor), `python src/scripts/package_plugin.py` y prueba E2E en Docker.
+
+
+4. CRITERIOS DE ACEPTACIÓN (DEFINITION OF DONE — v3 — ESTADO: IMPLEMENTADO)
+--------------------------------------------------------------------------------
+  [x] Pestaña "Quizzes (Active Recall)" visible para docentes en cada actividad (`lib.php` + `quizzes.php`).
+  [x] Carga plana (manual + CSV/JSON/Aiken) de 1 o varios quizzes por Tema X sin IA/RAG (`quiz_importer.php`).
+  [x] Aislamiento 100% entre actividades y multi-campus (`site_id` + `moodle_activity_id`).
+  [x] Mitigaciones Opción B activas: `quizzes_sync_pending`, auto-sync en `view.php`,
+      Scheduled Task `sync_pending_quizzes` (cron c/15m) y soft-delete histórico.
+  [x] Backup/Restore `.mbz` y duplicación conservan preguntas y marcan sync diferido.
+  [x] Pausa real post-respuesta >= `cooldown_seconds` (90-120 s) + backoff +50% + pausa
+      del tracker durante modal + gracia 20 s + histéresis de 3 ventanas + tope de quizzes.
+  [x] Gradebook, Privacy API, `PARAM_RAW_TRIMMED` y reinicio de `timerId` tras error en
+      `finalize_session` validados; `mod_neurolearn.zip` (39 archivos, 0644) y suite
+      `PI-01..PI-09` en verde (ver registro completo en `docs/v3_backlog.txt`).
+================================================================================
