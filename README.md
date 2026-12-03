@@ -5,7 +5,7 @@ Plantilla oficial de entrega de proyectos para el PoliByte Innovation Challenge 
 [![Evento](https://img.shields.io/badge/PoliByte-Innovation_Challenge_2026-blue.svg)](https://instagram.com/polibyte_espoch)
 [![Fase](https://img.shields.io/badge/Fase_2-Desarrollo_del_MVP-orange.svg)](#)
 [![Code Freeze](https://img.shields.io/badge/Code_Freeze-25_Nov_2026_23:59_UTC--5-red.svg)](#)
-[![Licencia](https://img.shields.io/badge/Licencia-MIT-green.svg)](LICENSE)
+[![Licencia: AGPL v3](https://img.shields.io/badge/Licencia-AGPL%20v3-blue.svg)](LICENSE)
 
 > **Repositorio Oficial de Entrega de Proyecto**  
 > **Organiza:** Club Académico PoliByte — Carrera de Software / FIE / ESPOCH  
@@ -27,7 +27,7 @@ Plantilla oficial de entrega de proyectos para el PoliByte Innovation Challenge 
 | Nombre y Apellidos | Cédula / ID | Carrera / Semestre | Institución | Rol Principal | GitHub |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | **1. [Allison Juliette Jaramillo Romero]** | `2300516792` | `Software / 7mo` | `ESPOCH` | Líder | `@JulieAndJelly` |
-| **2. [Juan Carlos López Cepeda]** | `1550061996 ` | `Software / 7mo` | `ESPOCH` | Desarrollador | `@XxJuanka1901xX` |
+| **2. [Juan Carlos López Cepeda]** | `1550061996` | `Software / 7mo` | `ESPOCH` | Desarrollador | `@XxJuanka1901xX` |
 
 > *Para consultar la ficha formal completa del equipo para el Jurado, ver [`docs/EQUIPO.md`](docs/EQUIPO.md).*
 
@@ -62,7 +62,7 @@ NeuroLearn se inserta estratégicamente en la convergencia de **Neurociencia Cog
 
 1. **Fundamentación en Neurociencia Cognitiva:**
    * El sistema modela matemáticamente los principios de la **Carga Cognitiva de Sweller** y la **Curva del Olvido de Ebbinghaus**. La técnica de *Active Recall* (recuperación activa) forzada por el microquiz interrumpe el decaimiento de trazas mnémicas en el hipocampo, forzando la reconsolidación sináptica (Potenciación a Largo Plazo - LTP).
-   * Incorpora un algoritmo con **período de enfriamiento (período refractario post-respuesta configurable (90–120 s por defecto, medido desde que el alumno responde y cierra el modal) con backoff progresivo (+50%), histéresis de 3 ventanas (15 s) y tope de intervenciones por sesión (defecto: 4) sin repetición)** para evitar la sobreestimulación o frustración del aprendiz, respetando la capacidad de la memoria de trabajo.
+   * Incorpora un algoritmo con período de enfriamiento (período refractario post-respuesta configurable (90–120 s por defecto, medido desde que el alumno responde y cierra el modal) con backoff progresivo (+50%), histéresis de 3 ventanas (15 s) y tope de intervenciones por sesión (defecto: 4) sin repetición) para evitar la sobreestimulación o frustración del aprendiz, respetando la capacidad de la memoria de trabajo.
 
 2. **Justificación de Inteligencia Artificial Local (Offline & Edge AI):**
    * **Inferencia 100% Desconectada de la Nube:** El modelo `attention_model.pkl` opera dentro del microservicio FastAPI en el servidor local institucional. No requiere conectividad con APIs de terceros (OpenAI, Anthropic o Azure), garantizando soberanía de datos, costo cero por tokens y funcionamiento ininterrumpido ante cortes de Internet hacia el exterior.
@@ -213,7 +213,7 @@ Si ya cuenta con una plataforma Moodle en producción o en otro servidor:
      * **Habilitar Seguimiento a Docentes:** Desmarcado (`0`) por defecto
 
 3. **Dónde aparece la actividad:**
-    * *El plugin **no se agrega desde la página principal del sitio**. Primero cree o abra un **curso**, active el modo edición y pulse *Añadir una actividad o recurso*; en la pestaña **Actividades** verá **NeuroLearn Adaptive**.*
+    * *El plugin **no se agrega desde la página principal del sitio**. Primero cree o abra un **curso**, active el modo edición y pulse *Añadir una actividad o recurso*; en la pestaña **Actividades** verá **NeuroLearn Adaptativo**.*
     * **Pestaña Quizzes (Active Recall):** cada actividad incluye la pestaña `Quizzes (Active Recall)` (`quizzes.php`) donde el docente carga 1 o varios quizzes del Tema X de forma plana (manual, **CSV**, **JSON** o **Aiken**, con vista previa y plantillas). Se respaldan/restauran en `.mbz`, se sincronizan vía HMAC (`PUT /api/v1/activities/{id}/quizzes/sync`) y se reconcilian automáticamente cada 15 min mediante tarea programada (`\mod_neurolearn\task\sync_pending_quizzes`).
 
 ---
@@ -290,7 +290,7 @@ python tests/test_fase_2_integration.py
   2. **[`docs/arquitectura_v3.txt`](docs/arquitectura_v3.txt):** Arquitectura actualizada v3.0, topología Docker, flujo HMAC dual y estructura exacta del repositorio.
   3. **[`docs/guia_uso_plugin.txt`](docs/guia_uso_plugin.txt):** Guía de instalación, permisos Docker, configuración global, carga plana de quizzes (CSV/JSON/Aiken) y uso docente/estudiantil.
   4. **[`docs/v3_backlog.txt`](docs/v3_backlog.txt):** Registro cronológico de implementación v3, mitigaciones de errores, incidencias resueltas y evidencias de pruebas.
-  5. **[`docs/v3_problemas_implementacion_universidad_espoch_y_mejoras.txt`](docs/v3_problemas_implementacion_universidad_espoch_y_mejoras.txt):** Análisis de despliegue universitario (ESPOCH), riesgos de el plugin en entornos ya en producción, escalabilidad, compatibilidad y roadmap de mejoras (v3–v5).
+  5. **[`docs/v3_problemas_implementacion_universidad_espoch_y_mejoras.txt`](docs/v3_problemas_implementacion_universidad_espoch_y_mejoras.txt):** Análisis de despliegue universitario (ESPOCH), riesgos del plugin en entornos ya en producción, escalabilidad, compatibilidad y roadmap de mejoras (v3–v5).
   6. **[`docs/v3_evaluacion_frecuencia_y_repeticion_quizzes_active_recall.txt`](docs/v3_evaluacion_frecuencia_y_repeticion_quizzes_active_recall.txt):** Auditoría técnica y neurocognitiva de los disparadores de Active Recall.
 
 ---
