@@ -41,6 +41,24 @@ define([], function() {
     }
 
     /**
+     * Mezcla una copia del arreglo de opciones (Fisher-Yates) para evitar
+     * sesgo posicional (ej. que la opción correcta aparezca siempre primera).
+     *
+     * @param {Array} items
+     * @returns {Array}
+     */
+    function shuffleOptions(items) {
+        const arr = items.slice();
+        for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = arr[i];
+            arr[i] = arr[j];
+            arr[j] = tmp;
+        }
+        return arr;
+    }
+
+    /**
      * Cierra el modal actual, restaura foco y dispara onCloseCallback.
      */
     function closeModal() {
@@ -104,6 +122,7 @@ define([], function() {
             overlay.setAttribute('aria-labelledby', 'nl-modal-title');
 
             const box = el('div', 'neurolearn-modal-box');
+            box.setAttribute('tabindex', '-1');
 
             const header = el('div', 'neurolearn-modal-header');
             const badgeText = quiz.tema
@@ -127,18 +146,25 @@ define([], function() {
             optionsContainer.setAttribute('role', 'radiogroup');
             optionsContainer.setAttribute('aria-labelledby', 'nl-modal-title');
 
+            // Nombre único por instancia + mezcla aleatoria + limpieza explícita de estado checked
+            // para garantizar que NINGUNA respuesta aparezca pre-marcada ni resaltada al abrir.
+            const radioGroupName = `nl-quiz-option-${interventionId}-${Date.now()}`;
             const optionItems = [];
-            const opciones = Array.isArray(quiz.opciones) ? quiz.opciones : [];
+            const rawOpciones = Array.isArray(quiz.opciones) ? quiz.opciones : [];
+            const opciones = shuffleOptions(rawOpciones);
             opciones.forEach(function(opt, idx) {
-                const optId = `nl-opt-${idx}`;
+                const optId = `nl-opt-${interventionId}-${idx}`;
                 const label = el('label', 'neurolearn-option-item');
                 label.setAttribute('for', optId);
 
                 const input = document.createElement('input');
                 input.type = 'radio';
-                input.name = 'nl-quiz-option';
+                input.name = radioGroupName;
                 input.id = optId;
                 input.value = String(opt);
+                input.checked = false;
+                input.defaultChecked = false;
+                input.setAttribute('autocomplete', 'off');
 
                 label.appendChild(input);
                 label.appendChild(el('span', 'neurolearn-option-text', opt));
@@ -147,7 +173,9 @@ define([], function() {
                     optionItems.forEach(function(item) {
                         item.classList.remove('is-selected');
                     });
-                    label.classList.add('is-selected');
+                    if (input.checked) {
+                        label.classList.add('is-selected');
+                    }
                 });
 
                 optionItems.push(label);
@@ -174,13 +202,9 @@ define([], function() {
             mountPoint.appendChild(overlay);
             currentModal = overlay;
 
-            // Accesibilidad WCAG: mover foco al modal y atrapar Tab dentro del diálogo.
-            const firstRadio = overlay.querySelector('input[type="radio"]');
-            if (firstRadio) {
-                firstRadio.focus();
-            } else {
-                btnSubmit.focus();
-            }
+            // Accesibilidad WCAG: enfocar el contenedor del diálogo (NO el primer radio)
+            // para que ninguna alternativa aparezca resaltada ni seleccionada al abrir.
+            box.focus();
 
             keydownHandler = function(e) {
                 if (e.key === 'Escape' && answered) {
@@ -196,7 +220,7 @@ define([], function() {
                 }
                 const first = focusables[0];
                 const last = focusables[focusables.length - 1];
-                if (e.shiftKey && document.activeElement === first) {
+                if (e.shiftKey && (document.activeElement === first || document.activeElement === box)) {
                     e.preventDefault();
                     last.focus();
                 } else if (!e.shiftKey && document.activeElement === last) {
@@ -212,7 +236,7 @@ define([], function() {
                     return;
                 }
 
-                const selected = overlay.querySelector('input[name="nl-quiz-option"]:checked');
+                const selected = overlay.querySelector(`input[name="${radioGroupName}"]:checked`);
                 if (!selected) {
                     feedback.style.display = 'block';
                     feedback.classList.remove('is-correct', 'is-incorrect');
@@ -253,7 +277,7 @@ define([], function() {
                     answered = true;
 
                     // Bloquear cambio de alternativa tras evaluar.
-                    overlay.querySelectorAll('input[name="nl-quiz-option"]').forEach(function(inp) {
+                    overlay.querySelectorAll(`input[name="${radioGroupName}"]`).forEach(function(inp) {
                         inp.disabled = true;
                     });
 

@@ -54,6 +54,12 @@ class api_client {
      */
     public static function get_site_id() {
         $siteid = trim((string) get_config('mod_neurolearn', 'site_id'));
+        if ($siteid === '' || $siteid === 'default') {
+            $env = trim((string) getenv('NEUROLEARN_SITE_ID'));
+            if ($env !== '') {
+                $siteid = $env;
+            }
+        }
         if ($siteid === '') {
             return 'default';
         }

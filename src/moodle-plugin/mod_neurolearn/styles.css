@@ -184,10 +184,18 @@
 }
 
 /* Accesibilidad WCAG y pestaña de Quizzes Personalizados (v3) */
-.neurolearn-option-item:focus-within {
+.neurolearn-modal-box:focus {
+    outline: none;
+}
+
+.neurolearn-option-item.is-selected {
+    border-color: #2563eb;
+    background-color: #eff6ff;
+}
+
+.neurolearn-option-item input:focus-visible {
     outline: 2px solid #2563eb;
     outline-offset: 2px;
-    background-color: #eff6ff;
 }
 
 .neurolearn-quizzes-header h2 {
