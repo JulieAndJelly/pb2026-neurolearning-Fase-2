@@ -126,4 +126,84 @@ $string['privacy:metadata:neurolearn_grades:timemodified'] = 'Fecha de la últim
 $string['privacy:metadata:neurolearn_api'] = 'Servicio externo FastAPI que procesa la telemetría de microinteracciones para estimar atención.';
 $string['privacy:metadata:neurolearn_api:userid'] = 'Identificador seudonimizado del estudiante enviado al motor analítico.';
 $string['privacy:metadata:neurolearn_api:activityid'] = 'Identificador de la actividad enviada al motor analítico.';
-$string['privacy:metadata:neurolearn_api:events'] = 'Microinteracciones (scroll, clics, movimiento, visibilidad de pestaña) usadas para inferir atención.';
+$string['privacy:metadata:neurolearn_api:events'] = 'Microinteracciones (scroll, clics, movimiento, teclado, táctil y visibilidad de pestaña) usadas para inferir atención.';
+
+// v3: Parámetros neurocognitivos y Quizzes Personalizados por Actividad (Opción B)
+$string['setting_site_id'] = 'Identificador de Sitio / Campus (Multi-instancia)';
+$string['setting_site_id_desc'] = 'Identificador único de esta plataforma Moodle (ej. espoch-grado, default) para evitar colisiones de IDs de actividad en despliegues compartidos.';
+$string['task_sync_pending_quizzes'] = 'Reconciliar bancos de quizzes pendientes con FastAPI';
+
+$string['active_recall_settings'] = 'Active Recall y Banco de Quizzes (Tema X)';
+$string['quiz_source_mode'] = 'Origen de las preguntas del microquiz';
+$string['quiz_source_mode_help'] = 'En modo "Solo personalizados" únicamente se muestran las preguntas cargadas en la pestaña Quizzes de esta actividad (evita preguntas genéricas fuera de tema).';
+$string['quiz_source_custom_only'] = 'Solo preguntas personalizadas de esta lectura (Recomendado)';
+$string['quiz_source_custom_fallback'] = 'Personalizadas primero, con respaldo genérico demo si está vacío';
+$string['cooldown_seconds'] = 'Tiempo de espera post-quiz (segundos)';
+$string['cooldown_seconds_help'] = 'Período refractario obligatorio medido desde que el estudiante responde y cierra el modal (recomendado por neurociencia: 90 a 120 s, con incremento progresivo +50%).';
+$string['max_interventions'] = 'Máximo de microquices por sesión';
+$string['max_interventions_help'] = 'Tope de intervenciones de Active Recall por sesión para evitar saturación cognitiva (0 = sin límite, recomendado: 4).';
+$string['allow_repeat_questions'] = 'Permitir repetir preguntas en la misma sesión';
+$string['allow_repeat_questions_help'] = 'Si se desmarca (recomendado), cada pregunta del banco de esta actividad se muestra como máximo una vez por sesión.';
+$string['error_cooldown_seconds'] = 'El tiempo de espera post-quiz debe estar entre 30 y 600 segundos.';
+$string['error_max_interventions'] = 'El máximo de microquices debe estar entre 0 y 20.';
+$string['error_max_questions'] = 'Se alcanzó el límite máximo de {$a} preguntas por actividad.';
+
+$string['quizzes_tab_nav'] = 'Quizzes (Active Recall)';
+$string['quizzes_tab_title'] = 'Banco de Quizzes Personalizados (Tema X)';
+$string['manage_quizzes_btn'] = 'Gestionar Quizzes ({$a})';
+$string['quiz_empty_warning_title'] = 'Sin preguntas personalizadas cargadas:';
+$string['quiz_empty_warning_detail'] = 'Esta actividad está en modo "Solo personalizadas" y aún no tiene preguntas del tema. Los microquices no se dispararán hasta que agregue al menos una pregunta.';
+$string['quiz_add_now'] = 'Cargar preguntas ahora →';
+$string['quiz_empty_bank'] = 'Todavía no hay preguntas personalizadas en esta actividad. Agregue una manualmente o importe un archivo plano (CSV, JSON o Aiken).';
+
+$string['quiz_sync_status_ok'] = 'Banco sincronizado con el motor NeuroLearn';
+$string['quiz_sync_status_pending'] = 'Sincronización pendiente con FastAPI (los cambios están a salvo en Moodle y se reintentarán automáticamente)';
+$string['quiz_remote_active_count'] = 'Motor IA: {$a} activas';
+$string['quiz_local_count'] = 'Moodle: {$a} activas';
+$string['quiz_sync_now'] = 'Sincronizar ahora';
+$string['quiz_sync_success'] = 'Banco de quizzes sincronizado correctamente con el motor NeuroLearn.';
+$string['quiz_sync_pending_notice'] = 'No se pudo conectar con FastAPI ahora; quedó marcado para sincronización automática.';
+$string['quiz_saved_synced'] = 'Pregunta guardada y sincronizada con el motor NeuroLearn.';
+$string['quiz_saved_sync_pending'] = 'Pregunta guardada en Moodle. Sincronización con FastAPI pendiente (se reintentará automáticamente).';
+$string['quiz_updated_synced'] = 'Estado de la pregunta actualizado y sincronizado.';
+$string['quiz_deleted_synced'] = 'Pregunta eliminada y sincronizada (historial previo preservado).';
+
+$string['quiz_add_question'] = 'Nueva pregunta';
+$string['quiz_edit_question'] = 'Editar pregunta';
+$string['quiz_save_question'] = 'Guardar pregunta';
+$string['quiz_field_question'] = 'Enunciado de la pregunta';
+$string['quiz_field_option'] = 'Opción {$a}';
+$string['quiz_field_correct'] = 'Respuesta correcta';
+$string['quiz_field_difficulty'] = 'Dificultad';
+$string['quiz_field_topic'] = 'Tema / Subtema';
+$string['quiz_field_explanation'] = 'Explicación / Retroalimentación (opcional)';
+$string['quiz_field_active'] = 'Pregunta activa';
+$string['quiz_field_status'] = 'Estado';
+$string['quiz_actions'] = 'Acciones';
+$string['quiz_status_active'] = 'Activa';
+$string['quiz_status_inactive'] = 'Inactiva';
+$string['quiz_enable'] = 'Activar';
+$string['quiz_disable'] = 'Desactivar';
+$string['difficulty_easy'] = 'Fácil';
+$string['difficulty_medium'] = 'Media';
+$string['difficulty_hard'] = 'Difícil';
+$string['error_quiz_question_short'] = 'Ingrese un enunciado de al menos 3 caracteres.';
+$string['error_quiz_min_options'] = 'Debe ingresar al menos 2 opciones válidas.';
+$string['error_quiz_duplicate_option'] = 'Esta opción está duplicada.';
+$string['error_quiz_correct_empty'] = 'La respuesta correcta seleccionada corresponde a una opción vacía.';
+
+$string['quiz_import_btn'] = 'Importar archivo plano';
+$string['quiz_import_heading'] = 'Importar preguntas desde archivo plano (CSV / JSON / Aiken)';
+$string['quiz_import_help_plain'] = 'Suba un archivo plano sin IA ni RAG (máximo 512 KB y 100 preguntas). Se mostrará una vista previa antes de guardar.';
+$string['quiz_import_format'] = 'Formato del archivo';
+$string['quiz_format_auto'] = 'Detección automática (CSV / JSON / Aiken)';
+$string['quiz_import_mode'] = 'Modo de carga';
+$string['quiz_import_mode_append'] = 'Agregar a las preguntas existentes';
+$string['quiz_import_mode_replace'] = 'Reemplazar el banco actual de esta actividad';
+$string['quiz_import_file'] = 'Archivo de preguntas (.csv, .json, .txt)';
+$string['quiz_import_preview_btn'] = 'Analizar y previsualizar';
+$string['quiz_import_preview_title'] = 'Vista previa de importación';
+$string['quiz_import_errors_found'] = 'Se encontraron observaciones en el archivo:';
+$string['quiz_import_confirm_btn'] = 'Confirmar e importar {$a} preguntas';
+$string['quiz_import_nothing'] = 'No hay preguntas válidas para importar.';
+$string['quiz_import_done'] = 'Se importaron {$a} preguntas correctamente.';

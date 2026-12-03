@@ -1,8 +1,9 @@
 /**
- * NeuroLearn Active Recall Interactive Modal (AMD Module)
+ * NeuroLearn Active Recall Interactive Modal (AMD Module — v3.0)
  *
- * Despliega estímulos cognitivos en la interfaz de Moodle al detectar baja atención,
- * recolecta la respuesta del estudiante y ofrece retroalimentación neuroeducativa inmediata.
+ * Despliega estímulos cognitivos del Tema X sobre Moodle al detectar baja atención sostenida,
+ * recolecta la respuesta, ofrece retroalimentación inmediata, cumple accesibilidad WCAG básica
+ * (role="dialog", aria-modal, focus trap) y notifica al tracker al cerrarse (onClose).
  *
  * Todo el contenido dinámico se inserta con textContent para evitar XSS.
  *
@@ -16,6 +17,9 @@ define([], function() {
     let currentModal = null;
     let modalShownTime = null;
     let answered = false;
+    let onCloseCallback = null;
+    let previouslyFocused = null;
+    let keydownHandler = null;
 
     /**
      * Crea un elemento con clase y texto seguro.
@@ -37,25 +41,45 @@ define([], function() {
     }
 
     /**
-     * Cierra el modal actual.
+     * Cierra el modal actual, restaura foco y dispara onCloseCallback.
      */
     function closeModal() {
+        if (keydownHandler) {
+            document.removeEventListener('keydown', keydownHandler);
+            keydownHandler = null;
+        }
         if (currentModal) {
             currentModal.remove();
             currentModal = null;
         }
         answered = false;
+
+        if (previouslyFocused && typeof previouslyFocused.focus === 'function') {
+            try {
+                previouslyFocused.focus();
+            } catch (e) {
+                // Ignorar si el elemento ya no está en el DOM.
+            }
+        }
+        previouslyFocused = null;
+
+        if (typeof onCloseCallback === 'function') {
+            const cb = onCloseCallback;
+            onCloseCallback = null;
+            cb();
+        }
     }
 
     return {
         /**
          * Despliega el microquiz de Active Recall sobre la interfaz.
          *
-         * @param {object} quiz Datos de la pregunta (id, pregunta, opciones, dificultad)
+         * @param {object} quiz Datos de la pregunta (id, pregunta, opciones, dificultad, tema)
          * @param {number} interventionId ID de la intervención en base de datos
          * @param {object} trackerConfig Configuración activa de la sesión
+         * @param {function} onClose Callback opcional invocado cuando el alumno cierra el modal
          */
-        show: function(quiz, interventionId, trackerConfig) {
+        show: function(quiz, interventionId, trackerConfig, onClose) {
             // Si ya hay un modal en pantalla, no duplicar
             if (currentModal || document.getElementById('neurolearn-active-modal')) {
                 return;
@@ -63,28 +87,40 @@ define([], function() {
 
             modalShownTime = Date.now();
             answered = false;
+            onCloseCallback = typeof onClose === 'function' ? onClose : null;
+            previouslyFocused = document.activeElement;
 
             const mountPoint = document.getElementById('neurolearn-modal-root') || document.body;
 
             const overlay = el('div', 'neurolearn-modal-overlay');
             overlay.id = 'neurolearn-active-modal';
+            overlay.setAttribute('role', 'dialog');
+            overlay.setAttribute('aria-modal', 'true');
+            overlay.setAttribute('aria-labelledby', 'nl-modal-title');
 
             const box = el('div', 'neurolearn-modal-box');
 
             const header = el('div', 'neurolearn-modal-header');
-            header.appendChild(el('span', 'neurolearn-modal-badge', 'Active Recall • Recuperación Activa'));
-            header.appendChild(el('h3', '', '🧠 Reactiva tu concentración'));
+            const badgeText = quiz.tema
+                ? `Active Recall • ${quiz.tema}`
+                : 'Active Recall • Recuperación Activa';
+            header.appendChild(el('span', 'neurolearn-modal-badge', badgeText));
+            const titleNode = el('h3', '', '🧠 Reactiva tu concentración');
+            titleNode.id = 'nl-modal-title';
+            header.appendChild(titleNode);
 
             const body = el('div', 'neurolearn-modal-body');
             body.appendChild(el(
                 'p',
                 'neurolearn-modal-intro',
-                'Detectamos un breve lapso de atención. Responder una pregunta clave reactiva tu corteza prefrontal y afianza la memoria a largo plazo:'
+                'Detectamos una caída sostenida de atención. Responder esta pregunta clave reactiva tu corteza prefrontal y afianza la memoria a largo plazo:'
             ));
             body.appendChild(el('h4', 'neurolearn-modal-question', quiz.pregunta || ''));
 
             const optionsContainer = el('div');
             optionsContainer.id = 'nl-options-container';
+            optionsContainer.setAttribute('role', 'radiogroup');
+            optionsContainer.setAttribute('aria-labelledby', 'nl-modal-title');
 
             const optionItems = [];
             const opciones = Array.isArray(quiz.opciones) ? quiz.opciones : [];
@@ -102,7 +138,7 @@ define([], function() {
                 label.appendChild(input);
                 label.appendChild(el('span', 'neurolearn-option-text', opt));
 
-                label.addEventListener('click', function() {
+                input.addEventListener('change', function() {
                     optionItems.forEach(function(item) {
                         item.classList.remove('is-selected');
                     });
@@ -115,6 +151,7 @@ define([], function() {
 
             const feedback = el('div', 'neurolearn-modal-feedback');
             feedback.id = 'nl-feedback-container';
+            feedback.setAttribute('aria-live', 'polite');
 
             const actions = el('div', 'neurolearn-modal-actions');
             const btnSubmit = el('button', 'btn btn-primary', 'Validar Respuesta');
@@ -131,6 +168,38 @@ define([], function() {
             overlay.appendChild(box);
             mountPoint.appendChild(overlay);
             currentModal = overlay;
+
+            // Accesibilidad WCAG: mover foco al modal y atrapar Tab dentro del diálogo.
+            const firstRadio = overlay.querySelector('input[type="radio"]');
+            if (firstRadio) {
+                firstRadio.focus();
+            } else {
+                btnSubmit.focus();
+            }
+
+            keydownHandler = function(e) {
+                if (e.key === 'Escape' && answered) {
+                    closeModal();
+                    return;
+                }
+                if (e.key !== 'Tab') {
+                    return;
+                }
+                const focusables = overlay.querySelectorAll('input:not([disabled]), button:not([disabled])');
+                if (!focusables.length) {
+                    return;
+                }
+                const first = focusables[0];
+                const last = focusables[focusables.length - 1];
+                if (e.shiftKey && document.activeElement === first) {
+                    e.preventDefault();
+                    last.focus();
+                } else if (!e.shiftKey && document.activeElement === last) {
+                    e.preventDefault();
+                    first.focus();
+                }
+            };
+            document.addEventListener('keydown', keydownHandler);
 
             btnSubmit.addEventListener('click', async function() {
                 if (answered) {
@@ -178,6 +247,11 @@ define([], function() {
                     const data = await res.json();
                     answered = true;
 
+                    // Bloquear cambio de alternativa tras evaluar.
+                    overlay.querySelectorAll('input[name="nl-quiz-option"]').forEach(function(inp) {
+                        inp.disabled = true;
+                    });
+
                     feedback.style.display = 'block';
                     feedback.classList.remove('is-correct', 'is-incorrect');
                     feedback.classList.add(data.es_correcta ? 'is-correct' : 'is-incorrect');
@@ -197,6 +271,7 @@ define([], function() {
                     btnSubmit.textContent = 'Continuar con la Lectura';
                     btnSubmit.classList.remove('btn-primary');
                     btnSubmit.classList.add('btn-success');
+                    btnSubmit.focus();
                 } catch (err) {
                     console.error('[NeuroLearn] Error validando intervención:', err);
                     feedback.style.display = 'block';

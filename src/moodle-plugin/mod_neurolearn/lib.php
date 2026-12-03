@@ -62,7 +62,10 @@ function neurolearn_clean_form_data($data) {
     $fields = [
         'course', 'name', 'intro', 'introformat',
         'reading_content', 'reading_format',
-        'min_reading_time', 'attention_threshold', 'grade',
+        'min_reading_time', 'attention_threshold',
+        'quiz_source_mode', 'cooldown_seconds', 'max_interventions',
+        'allow_repeat_questions', 'quizzes_sync_pending', 'quizzes_last_sync',
+        'grade',
         'timecreated', 'timemodified',
     ];
 
@@ -156,14 +159,58 @@ function neurolearn_delete_instance($id) {
         return false;
     }
 
-    // Delete the Gradebook item and local grade records.
+    // Delete the Gradebook item, custom questions and local grade records.
     neurolearn_grade_item_delete($neurolearn);
+    $DB->delete_records('neurolearn_questions', ['neurolearn_id' => $id]);
     $DB->delete_records('neurolearn_grades', ['neurolearn_id' => $id]);
+
+    // Soft-delete remote copy in FastAPI (best effort; does not block deletion).
+    \mod_neurolearn\api_client::sync_activity_quizzes((int) $id, (int) $neurolearn->course, []);
 
     // Delete the activity instance.
     $DB->delete_records('neurolearn', ['id' => $id]);
 
     return true;
+}
+
+/**
+ * Adds native activity navigation tabs (Moodle 4.x / 5.x secondary navigation):
+ *  - "Quizzes (Active Recall)" -> quizzes.php (requires mod/neurolearn:manage)
+ *  - "Dashboard Analítico" -> report.php (requires mod/neurolearn:viewreports)
+ *
+ * @param settings_navigation $settingsnav
+ * @param navigation_node $neurolearnnode
+ */
+function neurolearn_extend_settings_navigation(settings_navigation $settingsnav, navigation_node $neurolearnnode) {
+    global $PAGE;
+
+    if (empty($PAGE->cm)) {
+        return;
+    }
+
+    $context = context_module::instance($PAGE->cm->id);
+
+    if (has_capability('mod/neurolearn:manage', $context)) {
+        $quizzesurl = new moodle_url('/mod/neurolearn/quizzes.php', ['id' => $PAGE->cm->id]);
+        $neurolearnnode->add(
+            get_string('quizzes_tab_nav', 'mod_neurolearn'),
+            $quizzesurl,
+            navigation_node::TYPE_SETTING,
+            null,
+            'mod_neurolearn_quizzes'
+        );
+    }
+
+    if (has_capability('mod/neurolearn:viewreports', $context)) {
+        $reporturl = new moodle_url('/mod/neurolearn/report.php', ['id' => $PAGE->cm->id]);
+        $neurolearnnode->add(
+            get_string('view_dashboard', 'mod_neurolearn'),
+            $reporturl,
+            navigation_node::TYPE_SETTING,
+            null,
+            'mod_neurolearn_report'
+        );
+    }
 }
 
 /**

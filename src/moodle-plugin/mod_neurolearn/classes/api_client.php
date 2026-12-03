@@ -48,6 +48,19 @@ class api_client {
     }
 
     /**
+     * Site / campus identifier used to avoid activity_id collisions across Moodle instances.
+     *
+     * @return string
+     */
+    public static function get_site_id() {
+        $siteid = trim((string) get_config('mod_neurolearn', 'site_id'));
+        if ($siteid === '') {
+            return 'default';
+        }
+        return substr(preg_replace('/[^a-zA-Z0-9_-]/', '', $siteid), 0, 64) ?: 'default';
+    }
+
+    /**
      * Shared HMAC secret. There is NO hard-coded fallback: it must be configured
      * by the administrator and match the backend environment.
      *
@@ -273,5 +286,139 @@ class api_client {
             return json_decode($response, true) ?: [];
         }
         return [];
+    }
+
+    /**
+     * Synchronize the full custom quiz bank of an activity to FastAPI (Option B).
+     *
+     * Canonical HMAC string:
+     *   sync_quizzes:{activity_id}:{course_id}:{site_id}:{body_sha256}:{timestamp}:{nonce}
+     *
+     * @param int $activityid
+     * @param int $courseid
+     * @param array $questions Normalized question items
+     * @return array ['success' => bool, 'data' => array|null, 'error' => string|null]
+     */
+    public static function sync_activity_quizzes($activityid, $courseid, array $questions) {
+        $secret = self::get_secret_key();
+        if ($secret === '') {
+            return [
+                'success' => false,
+                'data' => null,
+                'error' => 'La clave secreta HMAC no está configurada en el plugin.',
+            ];
+        }
+
+        $siteid = self::get_site_id();
+        $payload = [
+            'course_id' => (int) $courseid,
+            'site_id' => $siteid,
+            'questions' => array_values($questions),
+        ];
+
+        $body = json_encode($payload, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);
+        if ($body === false) {
+            return [
+                'success' => false,
+                'data' => null,
+                'error' => 'No se pudo serializar el lote de preguntas a JSON.',
+            ];
+        }
+
+        $timestamp = time();
+        $nonce = bin2hex(random_bytes(16));
+        $body_sha256 = hash('sha256', $body);
+        $canonical = self::canonical([
+            'sync_quizzes', (int) $activityid, (int) $courseid, $siteid, $body_sha256, $timestamp, $nonce,
+        ]);
+        $signature = hash_hmac('sha256', $canonical, $secret);
+
+        $url = self::get_server_api_url() . '/api/v1/activities/' . ((int) $activityid) . '/quizzes/sync';
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_CUSTOMREQUEST, 'PUT');
+        curl_setopt($ch, CURLOPT_POSTFIELDS, $body);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            'Content-Type: application/json',
+            'Accept: application/json',
+            'X-NeuroLearn-Activity: ' . (int) $activityid,
+            'X-NeuroLearn-Course: ' . (int) $courseid,
+            'X-NeuroLearn-Site: ' . $siteid,
+            'X-NeuroLearn-Timestamp: ' . $timestamp,
+            'X-NeuroLearn-Nonce: ' . $nonce,
+            'X-NeuroLearn-Body-Sha256: ' . $body_sha256,
+            'X-NeuroLearn-Signature: ' . $signature,
+        ]);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 8);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 3);
+        self::apply_tls_options($ch);
+
+        $response = curl_exec($ch);
+        $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        $curl_error = curl_error($ch);
+        curl_close($ch);
+
+        if ($curl_error || $http_code !== 200 || !$response) {
+            return [
+                'success' => false,
+                'data' => null,
+                'error' => "HTTP $http_code: " . ($curl_error ?: (string) $response),
+            ];
+        }
+
+        $json = json_decode($response, true);
+        return [
+            'success' => is_array($json),
+            'data' => is_array($json) ? $json : null,
+            'error' => is_array($json) ? null : 'Respuesta JSON inválida de FastAPI.',
+        ];
+    }
+
+    /**
+     * Fetch current custom quiz sync status from FastAPI.
+     *
+     * @param int $activityid
+     * @param int $courseid
+     * @return array|null
+     */
+    public static function get_activity_quizzes_status($activityid, $courseid) {
+        $secret = self::get_secret_key();
+        if ($secret === '') {
+            return null;
+        }
+
+        $siteid = self::get_site_id();
+        $timestamp = time();
+        $nonce = bin2hex(random_bytes(16));
+        $canonical = self::canonical([
+            'quizzes_status', (int) $activityid, (int) $courseid, $siteid, $timestamp, $nonce,
+        ]);
+        $signature = hash_hmac('sha256', $canonical, $secret);
+
+        $url = self::get_server_api_url() . '/api/v1/activities/' . ((int) $activityid) . '/quizzes/status';
+        $ch = curl_init($url);
+        curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+        curl_setopt($ch, CURLOPT_HTTPHEADER, [
+            'Accept: application/json',
+            'X-NeuroLearn-Activity: ' . (int) $activityid,
+            'X-NeuroLearn-Course: ' . (int) $courseid,
+            'X-NeuroLearn-Site: ' . $siteid,
+            'X-NeuroLearn-Timestamp: ' . $timestamp,
+            'X-NeuroLearn-Nonce: ' . $nonce,
+            'X-NeuroLearn-Signature: ' . $signature,
+        ]);
+        curl_setopt($ch, CURLOPT_TIMEOUT, 4);
+        curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 2);
+        self::apply_tls_options($ch);
+
+        $response = curl_exec($ch);
+        $http_code = curl_getinfo($ch, CURLINFO_HTTP_CODE);
+        curl_close($ch);
+
+        if ($http_code === 200 && $response) {
+            $json = json_decode($response, true);
+            return is_array($json) ? $json : null;
+        }
+        return null;
     }
 }

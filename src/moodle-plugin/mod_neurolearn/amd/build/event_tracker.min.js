@@ -1,8 +1,10 @@
 /**
- * NeuroLearn Client-Side Passive Event Tracker (AMD Module)
+ * NeuroLearn Client-Side Passive Event Tracker (AMD Module — v3.0)
  *
  * Captura asíncrona de microinteracciones del estudiante con batching de 5 segundos,
- * discriminación de rol (student-only), listeners pasivos y cola resiliente contra fallos de red.
+ * discriminación de rol (student-only), listeners pasivos (scroll, click, mousemove,
+ * teclado y táctil), pausa automática mientras el modal de Active Recall está abierto,
+ * gracia de re-orientación neurocognitiva post-cierre (20 s) y cola resiliente offline.
  *
  * @module     mod_neurolearn/event_tracker
  * @copyright  2026 NeuroLearn Team - PoliByte Innovation Challenge
@@ -17,6 +19,10 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
     let lastActivityTime = null;
     let lastScrollY = window.scrollY || 0;
 
+    // Estado neurocognitivo de pausas (v3)
+    let isModalOpen = false;
+    let graceUntil = 0;
+
     // Buffer de acumulación en memoria
     let currentBatchEvents = [];
     let offlineQueue = [];
@@ -25,6 +31,18 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
     let readingFinished = false;
 
     const MAX_OFFLINE_EVENTS = 500;
+    const INACTIVITY_THRESHOLD_MS = 4500; // v3: evita falsos positivos por pausas cortas de lectura (2.5s -> 4.5s)
+
+    /**
+     * Inicia o reinicia el ciclo periódico de batching.
+     */
+    function startDispatchTimer() {
+        if (timerId) {
+            clearInterval(timerId);
+        }
+        const interval = (config && config.batchInterval) ? config.batchInterval : 5000;
+        timerId = setInterval(dispatchBatch, interval);
+    }
 
     /**
      * Registra un microevento en el búfer temporal.
@@ -33,7 +51,7 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
      * @param {object} metadatos
      */
     function recordEvent(tipo, metadatos = {}) {
-        if (!config || !config.isStudent || readingFinished) {
+        if (!config || !config.isStudent || readingFinished || isModalOpen) {
             return;
         }
 
@@ -60,29 +78,61 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             }
         }, { passive: true });
 
-        // 2. Clics en la lectura
+        // 2. Clics en la lectura (minimización LOPDP: sin coordenadas absolutas x/y)
         document.addEventListener('click', function(e) {
             lastActivityTime = Date.now();
             recordEvent('click', {
-                target_tag: e.target ? e.target.tagName : 'UNKNOWN',
-                x: e.clientX,
-                y: e.clientY
+                target_tag: e.target ? e.target.tagName : 'UNKNOWN'
             });
         }, { passive: true });
 
-        // 3. Movimiento de puntero (detección de presencia sin saturar el bus)
+        // 3. Movimiento de puntero (throttle 500ms)
         let lastMoveLogged = 0;
         document.addEventListener('mousemove', function() {
             const now = Date.now();
             lastActivityTime = now;
-            // Throttle para mousemove (máximo 1 cada 500ms)
             if (now - lastMoveLogged > 500) {
                 lastMoveLogged = now;
                 recordEvent('mousemove', { time: now });
             }
         }, { passive: true });
 
-        // 4. Cambios de visibilidad de pestaña (desconexión mental)
+        // 4. Navegación por teclado (v3: evita sesgo contra usuarios de teclado / lectores de pantalla)
+        let lastKeyLogged = 0;
+        document.addEventListener('keydown', function(e) {
+            const navKeys = ['ArrowDown', 'ArrowUp', 'PageDown', 'PageUp', 'Space', ' ', 'Home', 'End'];
+            if (navKeys.indexOf(e.key) === -1) {
+                return;
+            }
+            const now = Date.now();
+            lastActivityTime = now;
+            if (now - lastKeyLogged > 400) {
+                lastKeyLogged = now;
+                recordEvent('keydown', { delta_y: 40 });
+            }
+        }, { passive: true });
+
+        // 5. Interacción táctil móvil/tablet (v3)
+        let lastTouchLogged = 0;
+        document.addEventListener('touchstart', function() {
+            const now = Date.now();
+            lastActivityTime = now;
+            if (now - lastTouchLogged > 500) {
+                lastTouchLogged = now;
+                recordEvent('touch', { time: now });
+            }
+        }, { passive: true });
+
+        document.addEventListener('touchmove', function() {
+            const now = Date.now();
+            lastActivityTime = now;
+            if (now - lastTouchLogged > 500) {
+                lastTouchLogged = now;
+                recordEvent('touchmove', { delta_y: 30 });
+            }
+        }, { passive: true });
+
+        // 6. Cambios de visibilidad de pestaña (desconexión mental)
         document.addEventListener('visibilitychange', function() {
             const isHidden = document.hidden;
             recordEvent('visibilitychange', {
@@ -91,7 +141,7 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             });
         });
 
-        // 5. Botón de finalización de lectura
+        // 7. Botón de finalización de lectura
         const btnFinish = document.getElementById('neurolearn-btn-finish');
         if (btnFinish) {
             btnFinish.addEventListener('click', function() {
@@ -110,13 +160,26 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             return;
         }
 
-        isDispatching = true;
+        // Pausa neurocognitiva: mientras el modal de Active Recall está abierto no se envían
+        // lotes ni se registra inactividad falsa que penalice al estudiante.
+        if (isModalOpen && !force) {
+            return;
+        }
+
         const now = Date.now();
+        // Gracia de re-orientación tras cerrar el modal (task-switching cost: 20 s por defecto).
+        if (!force && graceUntil > now) {
+            currentBatchEvents = [];
+            lastActivityTime = now;
+            return;
+        }
+
+        isDispatching = true;
         const elapsedSec = Math.max(1, (now - sessionStartTime) / 1000);
 
-        // Si no hubo eventos pero pasó tiempo de inactividad
+        // Si pasó casi toda la ventana sin actividad real (4.5s+), registrar inactividad
         const inactivityMs = now - lastActivityTime;
-        if (inactivityMs > 2500) {
+        if (inactivityMs >= INACTIVITY_THRESHOLD_MS) {
             recordEvent('inactividad', { duracion_seg: Math.min(5.0, inactivityMs / 1000) });
         }
 
@@ -135,10 +198,17 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             user_id: config.userId,
             activity_id: config.activityId,
             course_id: config.courseId,
+            site_id: config.siteId || 'default',
             window_duration_sec: (config.batchInterval || 5000) / 1000,
             tiempo_permanencia_sec: elapsedSec,
             min_reading_time_sec: config.minReadingTime || 0,
             attention_threshold: config.attentionThreshold || 0.40,
+            quiz_source_mode: config.quizSourceMode || 'custom_only',
+            cooldown_seconds: config.cooldownSeconds || 90,
+            max_interventions: config.maxInterventions !== undefined ? config.maxInterventions : 4,
+            allow_repeat_questions: Boolean(config.allowRepeatQuestions),
+            hysteresis_windows: config.hysteresisWindows || 3,
+            modal_open: isModalOpen,
             events: eventsToSend
         };
 
@@ -164,9 +234,18 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
 
             const data = await response.json();
 
-            // Si el backend detectó baja atención y retornó un estímulo cognitivo
-            if (data.intervention_triggered && data.quiz_payload) {
-                activeRecallModal.show(data.quiz_payload, data.intervention_id, config);
+            // Si el backend detectó baja atención sostenida y retornó un estímulo del Tema X
+            if (data.intervention_triggered && data.quiz_payload && !isModalOpen) {
+                isModalOpen = true;
+                currentBatchEvents = [];
+                activeRecallModal.show(data.quiz_payload, data.intervention_id, config, function() {
+                    // Callback ejecutado al cerrar el modal: reactivar tracker con período de gracia
+                    isModalOpen = false;
+                    currentBatchEvents = [];
+                    lastActivityTime = Date.now();
+                    const graceMs = config.graceAfterModalMs !== undefined ? config.graceAfterModalMs : 20000;
+                    graceUntil = Date.now() + graceMs;
+                });
             }
 
         } catch (error) {
@@ -190,7 +269,10 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
         }
 
         isFinishing = true;
-        clearInterval(timerId);
+        if (timerId) {
+            clearInterval(timerId);
+            timerId = null;
+        }
 
         const btnFinish = document.getElementById('neurolearn-btn-finish');
         if (btnFinish) {
@@ -222,7 +304,7 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             if (btnFinish) {
                 if (result && result.success) {
                     btnFinish.textContent = `✓ Sesión guardada — Nota: ${result.final_grade} / ${result.grademax}`;
-                    btnFinish.classList.remove('btn-success');
+                    btnFinish.classList.remove('btn-success', 'btn-danger');
                     btnFinish.classList.add('btn-secondary');
                 } else {
                     btnFinish.disabled = false;
@@ -230,6 +312,7 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
                     btnFinish.classList.remove('btn-success', 'btn-secondary');
                     btnFinish.classList.add('btn-danger');
                     readingFinished = false;
+                    startDispatchTimer();
                 }
             }
 
@@ -261,8 +344,26 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             if (btnFinish) {
                 btnFinish.disabled = false;
                 btnFinish.textContent = '⚠ Reintentar guardado';
+                btnFinish.classList.remove('btn-secondary');
+                btnFinish.classList.add('btn-danger');
+            }
+            const banner = document.querySelector('.neurolearn-student-status');
+            if (banner) {
+                banner.textContent = '';
+                const alert = document.createElement('div');
+                alert.className = 'alert alert-warning border shadow-sm py-2 px-3 mb-3';
+                const strong = document.createElement('strong');
+                strong.textContent = 'ℹ Aviso: ';
+                alert.appendChild(strong);
+                const msg = (error && error.message)
+                    ? error.message
+                    : 'No se pudo completar la sesión aún. Continúa leyendo e inténtalo nuevamente.';
+                alert.appendChild(document.createTextNode(msg));
+                banner.appendChild(alert);
             }
             readingFinished = false;
+            // Fix sobre fef6982: reanudar el envío periódico para seguir acumulando tiempo activo.
+            startDispatchTimer();
         } finally {
             isFinishing = false;
         }
@@ -286,14 +387,14 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             sessionStartTime = Date.now();
             lastActivityTime = Date.now();
             lastScrollY = window.scrollY || 0;
+            isModalOpen = false;
+            graceUntil = 0;
 
             setupEventListeners();
+            startDispatchTimer();
 
-            // Iniciar ciclo periódico de batching (cada 5000 ms)
             const interval = config.batchInterval || 5000;
-            timerId = setInterval(dispatchBatch, interval);
-
-            console.info(`[NeuroLearn] Tracker inicializado para sesión #${config.sessionId} (Intervalo: ${interval}ms)`);
+            console.info(`[NeuroLearn] Tracker v3 inicializado para sesión #${config.sessionId} (Intervalo: ${interval}ms)`);
         }
     };
 });

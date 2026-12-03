@@ -73,6 +73,15 @@ if ($ADMIN->fulltree) {
         PARAM_PATH
     ));
 
+    // Identificador de sitio/campus para aislar actividades en despliegues multi-instancia (Opción B).
+    $settings->add(new admin_setting_configtext(
+        'mod_neurolearn/site_id',
+        get_string('setting_site_id', 'mod_neurolearn'),
+        get_string('setting_site_id_desc', 'mod_neurolearn'),
+        'default',
+        PARAM_ALPHANUMEXT
+    ));
+
     // Intervalo de Batching en milisegundos (Por defecto 5000 ms = 5s)
     $settings->add(new admin_setting_configtext(
         'mod_neurolearn/batch_interval',

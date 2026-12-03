@@ -191,6 +191,12 @@ $actions = html_writer::link(
 );
 
 if (has_capability('mod/neurolearn:manage', $context)) {
+    $activeqcount = \mod_neurolearn\quiz_manager::count_active_questions($neurolearn->id);
+    $actions .= ' ' . html_writer::link(
+        new moodle_url('/mod/neurolearn/quizzes.php', ['id' => $cm->id]),
+        '📝 ' . get_string('manage_quizzes_btn', 'mod_neurolearn', $activeqcount),
+        ['class' => 'btn btn-outline-success mt-3']
+    );
     $actions .= ' ' . html_writer::link(
         new moodle_url('/mod/neurolearn/report.php', ['id' => $cm->id, 'action' => 'recalc', 'sesskey' => sesskey()]),
         '🔄 ' . get_string('recalculate_grades', 'mod_neurolearn'),

@@ -17,7 +17,7 @@
 defined('MOODLE_INTERNAL') || die();
 
 $plugin->component = 'mod_neurolearn';
-$plugin->version   = 2026120200;       // Formato YYYYMMDDXX.
+$plugin->version   = 2026121500;       // Formato YYYYMMDDXX (v3.0).
 $plugin->requires  = 2023100900;       // Requiere Moodle 4.3 LTS o superior (incluyendo Moodle 5.x).
 $plugin->maturity  = MATURITY_STABLE;
-$plugin->release   = 'v2.1 (Build 2026120200) - NeuroLearn Adaptive Engine';
+$plugin->release   = 'v3.0 (Build 2026121500) - NeuroLearn Adaptive Engine';

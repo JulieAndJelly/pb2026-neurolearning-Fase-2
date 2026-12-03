@@ -66,6 +66,33 @@ class mod_neurolearn_mod_form extends moodleform_mod {
         $mform->addHelpButton('attention_threshold', 'attention_threshold', 'mod_neurolearn');
 
         // ---------------------------------------------------------------------
+        // 3b. Parámetros de Active Recall y Banco de Quizzes Personalizados (v3)
+        // ---------------------------------------------------------------------
+        $mform->addElement('header', 'activerecallhdr', get_string('active_recall_settings', 'mod_neurolearn'));
+
+        $source_options = [
+            'custom_only' => get_string('quiz_source_custom_only', 'mod_neurolearn'),
+            'custom_with_fallback' => get_string('quiz_source_custom_fallback', 'mod_neurolearn'),
+        ];
+        $mform->addElement('select', 'quiz_source_mode', get_string('quiz_source_mode', 'mod_neurolearn'), $source_options);
+        $mform->setDefault('quiz_source_mode', 'custom_only');
+        $mform->addHelpButton('quiz_source_mode', 'quiz_source_mode', 'mod_neurolearn');
+
+        $mform->addElement('text', 'cooldown_seconds', get_string('cooldown_seconds', 'mod_neurolearn'));
+        $mform->setType('cooldown_seconds', PARAM_INT);
+        $mform->setDefault('cooldown_seconds', 90);
+        $mform->addHelpButton('cooldown_seconds', 'cooldown_seconds', 'mod_neurolearn');
+
+        $mform->addElement('text', 'max_interventions', get_string('max_interventions', 'mod_neurolearn'));
+        $mform->setType('max_interventions', PARAM_INT);
+        $mform->setDefault('max_interventions', 4);
+        $mform->addHelpButton('max_interventions', 'max_interventions', 'mod_neurolearn');
+
+        $mform->addElement('advcheckbox', 'allow_repeat_questions', get_string('allow_repeat_questions', 'mod_neurolearn'));
+        $mform->setDefault('allow_repeat_questions', 0);
+        $mform->addHelpButton('allow_repeat_questions', 'allow_repeat_questions', 'mod_neurolearn');
+
+        // ---------------------------------------------------------------------
         // 4. Elementos estándar de Moodle (Calificación, Grupos, Restricciones)
         // ---------------------------------------------------------------------
         $this->standard_grading_coursemodule_elements();
@@ -109,6 +136,20 @@ class mod_neurolearn_mod_form extends moodleform_mod {
 
         if (isset($data['grade']) && (float) $data['grade'] <= 0) {
             $errors['grade'] = get_string('error_grade', 'mod_neurolearn');
+        }
+
+        if (isset($data['cooldown_seconds'])) {
+            $cd = (int) $data['cooldown_seconds'];
+            if ($cd < 30 || $cd > 600) {
+                $errors['cooldown_seconds'] = get_string('error_cooldown_seconds', 'mod_neurolearn');
+            }
+        }
+
+        if (isset($data['max_interventions'])) {
+            $maxint = (int) $data['max_interventions'];
+            if ($maxint < 0 || $maxint > 20) {
+                $errors['max_interventions'] = get_string('error_max_interventions', 'mod_neurolearn');
+            }
         }
 
         return $errors;

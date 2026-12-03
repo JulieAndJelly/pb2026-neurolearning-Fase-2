@@ -2,7 +2,7 @@
 // This file is part of Moodle - http://moodle.org/
 
 /**
- * Backup structure step for mod_neurolearn.
+ * Backup structure step for mod_neurolearn (includes v3 custom questions — Option B).
  *
  * @package    mod_neurolearn
  * @copyright  2026 NeuroLearn Team - PoliByte Innovation Challenge
@@ -30,7 +30,27 @@ class backup_neurolearn_activity_structure_step extends backup_activity_structur
             'reading_format',
             'min_reading_time',
             'attention_threshold',
+            'quiz_source_mode',
+            'cooldown_seconds',
+            'max_interventions',
+            'allow_repeat_questions',
             'grade',
+            'timecreated',
+            'timemodified',
+        ]);
+
+        // Custom flat quiz bank (teacher content: ALWAYS backed up regardless of userinfo).
+        $questions = new backup_nested_element('questions');
+        $question = new backup_nested_element('question', ['id'], [
+            'question_text',
+            'options_json',
+            'correct_index',
+            'correct_answer',
+            'difficulty',
+            'topic',
+            'explanation',
+            'sortorder',
+            'active',
             'timecreated',
             'timemodified',
         ]);
@@ -45,10 +65,14 @@ class backup_neurolearn_activity_structure_step extends backup_activity_structur
             'timemodified',
         ]);
 
+        $neurolearn->add_child($questions);
+        $questions->add_child($question);
+
         $neurolearn->add_child($grades);
         $grades->add_child($grade);
 
         $neurolearn->set_source_table('neurolearn', ['id' => backup::VAR_ACTIVITYID]);
+        $question->set_source_table('neurolearn_questions', ['neurolearn_id' => backup::VAR_PARENTID]);
 
         if ($userinfo) {
             $grade->set_source_table('neurolearn_grades', ['neurolearn_id' => backup::VAR_PARENTID]);

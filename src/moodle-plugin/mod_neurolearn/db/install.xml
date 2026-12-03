@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="UTF-8" ?>
-<XMLDB PATH="mod/neurolearn/db" VERSION="2026111500" COMMENT="XMLDB file for Moodle mod_neurolearn">
+<XMLDB PATH="mod/neurolearn/db" VERSION="2026121500" COMMENT="XMLDB file for Moodle mod_neurolearn">
   <TABLES>
     <TABLE NAME="neurolearn" COMMENT="Definicion principal de instancias de actividades adaptativas NeuroLearn">
       <FIELDS>
@@ -12,6 +12,12 @@
         <FIELD NAME="reading_format" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="1" SEQUENCE="false"/>
         <FIELD NAME="min_reading_time" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="60" SEQUENCE="false" COMMENT="Tiempo minimo esperado en segundos"/>
         <FIELD NAME="attention_threshold" TYPE="number" LENGTH="10" DECIMALS="2" NOTNULL="true" DEFAULT="0.40" SEQUENCE="false" COMMENT="Umbral de atencion para disparar Active Recall"/>
+        <FIELD NAME="quiz_source_mode" TYPE="char" LENGTH="30" NOTNULL="true" DEFAULT="custom_only" SEQUENCE="false" COMMENT="Origen de preguntas: custom_only o custom_with_fallback"/>
+        <FIELD NAME="cooldown_seconds" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="90" SEQUENCE="false" COMMENT="Periodo refractario post-respuesta en segundos (neurociencia: 90-120s)"/>
+        <FIELD NAME="max_interventions" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="4" SEQUENCE="false" COMMENT="Tope maximo de microquices por sesion (0 = ilimitado)"/>
+        <FIELD NAME="allow_repeat_questions" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Permitir repetir preguntas en la misma sesion (0=No, 1=Si)"/>
+        <FIELD NAME="quizzes_sync_pending" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Bandera de reconciliacion pendiente con FastAPI (Opcion B)"/>
+        <FIELD NAME="quizzes_last_sync" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Timestamp de ultima sincronizacion exitosa con FastAPI"/>
         <FIELD NAME="grade" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="100" SEQUENCE="false" COMMENT="Puntuacion maxima en el Gradebook"/>
         <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
         <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
@@ -21,6 +27,7 @@
       </KEYS>
       <INDEXES>
         <INDEX NAME="course" UNIQUE="false" FIELDS="course"/>
+        <INDEX NAME="sync_pending_idx" UNIQUE="false" FIELDS="quizzes_sync_pending"/>
       </INDEXES>
     </TABLE>
     <TABLE NAME="neurolearn_grades" COMMENT="Registro local sincronizado con el Libro de Calificaciones de Moodle">
@@ -40,6 +47,30 @@
       </KEYS>
       <INDEXES>
         <INDEX NAME="neurolearn_user_idx" UNIQUE="true" FIELDS="neurolearn_id, userid"/>
+      </INDEXES>
+    </TABLE>
+    <TABLE NAME="neurolearn_questions" COMMENT="Banco plano de preguntas personalizadas de Active Recall por actividad (Opcion B)">
+      <FIELDS>
+        <FIELD NAME="id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="true"/>
+        <FIELD NAME="neurolearn_id" TYPE="int" LENGTH="10" NOTNULL="true" SEQUENCE="false" COMMENT="Referencia a mdl_neurolearn"/>
+        <FIELD NAME="question_text" TYPE="text" NOTNULL="true" SEQUENCE="false" COMMENT="Enunciado de la pregunta del Tema X"/>
+        <FIELD NAME="options_json" TYPE="text" NOTNULL="true" SEQUENCE="false" COMMENT="Arreglo JSON de 2 a 6 opciones"/>
+        <FIELD NAME="correct_index" TYPE="int" LENGTH="4" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Indice 0-based de la respuesta correcta"/>
+        <FIELD NAME="correct_answer" TYPE="text" NOTNULL="true" SEQUENCE="false" COMMENT="Texto literal de la opcion correcta"/>
+        <FIELD NAME="difficulty" TYPE="char" LENGTH="20" NOTNULL="true" DEFAULT="Media" SEQUENCE="false" COMMENT="Facil, Media o Dificil"/>
+        <FIELD NAME="topic" TYPE="char" LENGTH="100" NOTNULL="true" DEFAULT="General" SEQUENCE="false" COMMENT="Subtema o tema X de la lectura"/>
+        <FIELD NAME="explanation" TYPE="text" NOTNULL="false" SEQUENCE="false" COMMENT="Retroalimentacion inmediata tras responder"/>
+        <FIELD NAME="sortorder" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false" COMMENT="Orden de visualizacion"/>
+        <FIELD NAME="active" TYPE="int" LENGTH="2" NOTNULL="true" DEFAULT="1" SEQUENCE="false" COMMENT="1=Activa, 0=Inactiva"/>
+        <FIELD NAME="timecreated" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+        <FIELD NAME="timemodified" TYPE="int" LENGTH="10" NOTNULL="true" DEFAULT="0" SEQUENCE="false"/>
+      </FIELDS>
+      <KEYS>
+        <KEY NAME="primary" TYPE="primary" FIELDS="id"/>
+        <KEY NAME="neurolearn_q_fk" TYPE="foreign" FIELDS="neurolearn_id" REFTABLE="neurolearn" REFFIELDS="id"/>
+      </KEYS>
+      <INDEXES>
+        <INDEX NAME="neurolearn_q_active_idx" UNIQUE="false" FIELDS="neurolearn_id, active, sortorder"/>
       </INDEXES>
     </TABLE>
   </TABLES>

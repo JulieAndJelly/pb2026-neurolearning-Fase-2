@@ -49,12 +49,16 @@ if ($completion->is_enabled($cm) && $cm->completionview == COMPLETION_VIEWED) {
     $completion->set_module_viewed($cm);
 }
 
+// Option B mitigation: lazy reconciliation if quizzes sync was pending (e.g. after restore/outage).
+\mod_neurolearn\quiz_manager::sync_if_pending($neurolearn);
+
 // -----------------------------------------------------------------------------
 // Role discrimination: only users with mod/neurolearn:betracked are monitored.
 // -----------------------------------------------------------------------------
 $can_be_tracked = has_capability('mod/neurolearn:betracked', $context);
 $track_teachers_setting = (bool) get_config('mod_neurolearn', 'track_teachers');
 $is_teacher = has_capability('mod/neurolearn:viewreports', $context);
+$can_manage = has_capability('mod/neurolearn:manage', $context);
 $should_track = $can_be_tracked || ($track_teachers_setting && $is_teacher);
 $role = $is_teacher ? 'teacher' : 'student';
 
@@ -79,11 +83,18 @@ if ($should_track) {
             'userId' => (int) $USER->id,
             'activityId' => (int) $neurolearn->id,
             'courseId' => (int) $course->id,
+            'siteId' => \mod_neurolearn\api_client::get_site_id(),
             'cmId' => (int) $cm->id,
             'sesskey' => sesskey(),
             'batchInterval' => $batch_interval,
             'attentionThreshold' => (float) $neurolearn->attention_threshold,
             'minReadingTime' => (int) $neurolearn->min_reading_time,
+            'quizSourceMode' => (string) ($neurolearn->quiz_source_mode ?? 'custom_only'),
+            'cooldownSeconds' => (int) ($neurolearn->cooldown_seconds ?? 90),
+            'maxInterventions' => (int) ($neurolearn->max_interventions ?? 4),
+            'allowRepeatQuestions' => !empty($neurolearn->allow_repeat_questions),
+            'hysteresisWindows' => 3,
+            'graceAfterModalMs' => 20000,
             'isStudent' => true,
             'readingContainerId' => 'neurolearn-reading-container',
         ];
@@ -98,24 +109,48 @@ echo $OUTPUT->header();
 
 // Status / privacy notice.
 if (!$should_track) {
+    $teacher_buttons = html_writer::link(
+        new moodle_url('/mod/neurolearn/report.php', ['id' => $cm->id]),
+        '📊 ' . get_string('view_dashboard', 'mod_neurolearn'),
+        ['class' => 'btn btn-primary btn-sm mt-2 fw-bold font-weight-bold']
+    );
+    if ($can_manage) {
+        $activeqcount = \mod_neurolearn\quiz_manager::count_active_questions($neurolearn->id);
+        $teacher_buttons .= ' ' . html_writer::link(
+            new moodle_url('/mod/neurolearn/quizzes.php', ['id' => $cm->id]),
+            '📝 ' . get_string('manage_quizzes_btn', 'mod_neurolearn', $activeqcount),
+            ['class' => 'btn btn-outline-primary btn-sm mt-2 fw-bold font-weight-bold']
+        );
+    }
+
     echo html_writer::div(
         html_writer::tag('div',
             html_writer::tag('span', '👨‍🏫 ', ['class' => 'neurolearn-banner-icon']) .
             html_writer::tag('strong', get_string('teacher_mode_notice', 'mod_neurolearn')) .
             html_writer::empty_tag('br') .
             html_writer::tag('span', get_string('teacher_mode_detail', 'mod_neurolearn'), ['class' => 'small text-muted']) .
-            html_writer::tag('div',
-                html_writer::link(
-                    new moodle_url('/mod/neurolearn/report.php', ['id' => $cm->id]),
-                    '📊 ' . get_string('view_dashboard', 'mod_neurolearn'),
-                    ['class' => 'btn btn-primary btn-sm mt-2 font-weight-bold']
-                ),
-                ['class' => 'mt-1']
-            ),
+            html_writer::tag('div', $teacher_buttons, ['class' => 'mt-1']),
             ['class' => 'alert alert-info border-info shadow-sm d-flex flex-column justify-content-between align-items-start']
         ),
         'neurolearn-teacher-banner mb-3'
     );
+
+    // Helpful warning if custom_only mode has 0 active quizzes loaded yet.
+    if ($can_manage && ($neurolearn->quiz_source_mode ?? 'custom_only') === 'custom_only') {
+        $activeqcount = \mod_neurolearn\quiz_manager::count_active_questions($neurolearn->id);
+        if ($activeqcount === 0) {
+            echo html_writer::div(
+                html_writer::tag('strong', 'ℹ ' . get_string('quiz_empty_warning_title', 'mod_neurolearn')) . ' ' .
+                html_writer::tag('span', get_string('quiz_empty_warning_detail', 'mod_neurolearn'), ['class' => 'small']) . ' ' .
+                html_writer::link(
+                    new moodle_url('/mod/neurolearn/quizzes.php', ['id' => $cm->id]),
+                    get_string('quiz_add_now', 'mod_neurolearn'),
+                    ['class' => 'alert-link fw-bold']
+                ),
+                'alert alert-warning py-2 px-3 mb-3'
+            );
+        }
+    }
 } else if (!$tracking_available) {
     echo html_writer::div(
         html_writer::tag('strong', get_string('tracking_unavailable', 'mod_neurolearn')) .
