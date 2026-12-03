@@ -3,7 +3,7 @@ NEUROLEARN v3.0 — ARQUITECTURA, TOPOLOGÍA Y ESTRUCTURA ACTUALIZADA
 PLUGIN MOODLE `mod_neurolearn` (Build 2026121500) + BACKEND FASTAPI ML (v3.0.0)
 ================================================================================
 Fecha          : 2026-12-02
-Línea base     : Versión 3.0 (Opción B: Quizzes Personalizados Planos por Tema X,
+Línea base     : Versión 3.0 (Quizzes Personalizados Planos por Tema X,
                  sin IA generativa ni RAG + Motor de Disparo Neurocognitivo)
 ================================================================================
 
@@ -23,7 +23,7 @@ Línea base     : Versión 3.0 (Opción B: Quizzes Personalizados Planos por Tem
   - Navegador Cliente (`event_tracker.js`, `active_recall_modal.js`): `http://localhost:8010`
     (JWT Bearer efímero de 2 h validado por claims `session_id`, `user_id`, `activity_id`, `course_id`).
 
-2. ARQUITECTURA DE QUIZZES PERSONALIZADOS (OPCIÓN B — SIN IA GENERATIVA NI RAG)
+2. ARQUITECTURA DE QUIZZES PERSONALIZADOS
 --------------------------------------------------------------------------------
   - Fuente de verdad en Moodle: tabla `mdl_neurolearn_questions` respaldada y
     restaurada en cursos `.mbz` (`backup/moodle2/*`).
@@ -38,7 +38,7 @@ Línea base     : Versión 3.0 (Opción B: Quizzes Personalizados Planos por Tem
     (`classes/task/sync_pending_quizzes.php`) y *soft-delete* (`activo=False`)
     en FastAPI para preservar historial de `intervenciones`.
 
-3. MOTOR DE TELEMETRÍA Y DISPARO NEUROCOGNITIVO (v3)
+3. MOTOR DE TELEMETRÍA Y DISPARO NEUROCOGNITIVO
 --------------------------------------------------------------------------------
   - Modelo ML en RAM (`attention_model.pkl`): `StandardScaler` +
     `RandomForestClassifier(n_estimators=80, max_depth=10)` sobre 5 features:
