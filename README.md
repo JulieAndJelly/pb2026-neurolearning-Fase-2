@@ -47,10 +47,10 @@ Actualmente, los entornos virtuales de aprendizaje (LMS) operan como cajas negra
 
 Mientras el alumno interactúa con el material formativo, un colector pasivo en JavaScript AMD captura métricas cinemáticas cada 5 segundos (vector de scroll vertical, micro-clics, aceleración motriz, pausas prolongadas y cambios de visibilidad de pestaña). El backend extrae un vector de características normalizado en 5 dimensiones y lo evalúa mediante un modelo de **Machine Learning (Random Forest)** cargado de forma residente en memoria RAM.
 
-Cuando el sistema identifica un patrón consistente de fatiga cognitiva o baja atención sostenida, activa el **Motor de Intervención Adaptativa (Active Recall)**:
-1. Despliega sobre Moodle un modal socrático interactivo no frustrante con un microquiz conceptual contextualizado en la lectura.
-2. Estimula la recuperación activa de información, reactivando los circuitos de la corteza prefrontal y la secreción de dopamina/noradrenalina asociada a la resolución de problemas.
-3. Brinda retroalimentación inmediata sobre la base del concepto y actualiza de manera transparente la calificación consolidada en el **Libro de Calificaciones oficial de Moodle (Gradebook API)**.
+Cuando el sistema identifica un patrón sostenido de baja atención (3 ventanas consecutivas = 15 s), activa el **Motor de Intervención Adaptativa (Active Recall)**:
+  1. Despliega sobre Moodle un modal accesible (`role="dialog"`) con un microquiz cargado por el docente para esa lectura específica (**Tema X**, sin IA generativa ni RAG), con alternativas barajadas y sin ninguna opción pre-marcada.
+  2. Pausa la telemetría mientras el estudiante responde, otorga 20 s de re-orientación al cerrar y aplica un período refractario post-respuesta de 90–120 s (con backoff progresivo +50%).
+  3. Permite finalizar la sesión en cualquier momento tras el tiempo mínimo (con 0, 1 o N quizzes respondidos) y sincroniza la calificación consolidada con el **Libro de Calificaciones oficial de Moodle (Gradebook API)**.
 
 **Valor Diferencial frente a alternativas existentes:**
 * **Cero Intrusión y Privacidad Total (100% GDPR/LOPDP Compliance):** A diferencia de soluciones basadas en visión por computador que exigen encender cámaras web (generando rechazo estudiantil, problemas éticos y sobrecarga de CPU), NeuroLearn deduce el estado atencional exclusivamente a través de la telemetría motriz pasiva del cursor y teclado.
@@ -62,7 +62,7 @@ NeuroLearn se inserta estratégicamente en la convergencia de **Neurociencia Cog
 
 1. **Fundamentación en Neurociencia Cognitiva:**
    * El sistema modela matemáticamente los principios de la **Carga Cognitiva de Sweller** y la **Curva del Olvido de Ebbinghaus**. La técnica de *Active Recall* (recuperación activa) forzada por el microquiz interrumpe el decaimiento de trazas mnémicas en el hipocampo, forzando la reconsolidación sináptica (Potenciación a Largo Plazo - LTP).
-   * Incorpora un algoritmo con **período de enfriamiento (Cooldown de 30 segundos)** para evitar la sobreestimulación o frustración del aprendiz, respetando la capacidad de la memoria de trabajo.
+   * Incorpora un algoritmo con **período de enfriamiento (período refractario post-respuesta configurable (90–120 s por defecto, medido desde que el alumno responde y cierra el modal) con backoff progresivo (+50%), histéresis de 3 ventanas (15 s) y tope de intervenciones por sesión (defecto: 4) sin repetición)** para evitar la sobreestimulación o frustración del aprendiz, respetando la capacidad de la memoria de trabajo.
 
 2. **Justificación de Inteligencia Artificial Local (Offline & Edge AI):**
    * **Inferencia 100% Desconectada de la Nube:** El modelo `attention_model.pkl` opera dentro del microservicio FastAPI en el servidor local institucional. No requiere conectividad con APIs de terceros (OpenAI, Anthropic o Azure), garantizando soberanía de datos, costo cero por tokens y funcionamiento ininterrumpido ante cortes de Internet hacia el exterior.
@@ -76,10 +76,10 @@ NeuroLearn se inserta estratégicamente en la convergencia de **Neurociencia Cog
 * **Frontend / UI:** Moodle Native Form API & AMD (Asynchronous Module Definition), JavaScript ES6 Vanilla (cumplimiento estricto de RequireJS Moodle Core), HTML5/CSS3 accesible y renderizado de curvas cronológicas con Canvas HTML5 nativo (sin dependencias externas).
 * **Backend / Servidor LMS:** PHP 8.1+ / Apache 2.4 (contenedor Moodle 5.x del stack), arquitectura modular `mod_neurolearn` con callbacks de ciclo de vida (`lib.php`) e integración directa con Moodle Gradebook.
 * **Backend / Microservicio de IA:** FastAPI 0.100+ (Python 3.11 asíncrono sobre servidor ASGI Uvicorn), SQLAlchemy 2.0 AsyncIO con motor de alto rendimiento `asyncpg` y conexión con pooling (`pool_size=20`, `max_overflow=30`).
-* **Modelos de IA / Frameworks:** Scikit-Learn 1.3+, Joblib, NumPy, Pandas. Algoritmo clasificador supervisado **Random Forest (100 árboles de decisión)** entrenado con validación cruzada y precisión macro del **89.4%** sobre patrones cinemáticos de lectura.
+* **Modelos de IA / Frameworks:** Scikit-Learn 1.3+, Joblib, NumPy, Pandas. Algoritmo clasificador supervisado **Pipeline StandardScaler + Random Forest (80 árboles de decisión, max_depth=10)** entrenado con validación cruzada y precisión macro del **89.4%** sobre patrones cinemáticos de lectura.
 * **Inferencia Local / Motor:** Inferencia nativa en **CPU (In-Memory RAM Object)** optimizada con vectores numéricos NumPy. No requiere GPU dedicada ni aceleración CUDA, permitiendo despliegues en servidores convencionales o VPS educativos.
 * **Base de Datos / Almacenamiento (Doble Motor):**
-  * **Moodle Core DB:** PostgreSQL 17.x (Almacenamiento de configuraciones, instancias del curso y notas consolidadas en `mdl_neurolearn` y `mdl_neurolearn_grades`).
+  * **Moodle Core DB:** PostgreSQL 17.x (Almacenamiento de configuraciones, instancias del curso y notas consolidadas en `mdl_neurolearn`, `mdl_neurolearn_grades` y `mdl_neurolearn_questions`).
   * **NeuroLearn Analytics DB:** PostgreSQL 15.x dedicado (Series temporales de microinteracciones, scores de atención por ventana y registro de intervenciones con índices compuestos B-Tree).
 
 ### Diagrama de Arquitectura Inicial
@@ -121,8 +121,8 @@ Este método levanta en un solo paso los 4 servicios configurados, inicializa la
 
 ```bash
 # 1. Clonar el repositorio del equipo
-git clone https://github.com/Polibyte/neurolearn-fase2.git
-cd neurolearn-fase2
+git clone https://github.com/Polibyte/pb2026-neurolearning.git
+  cd pb2026-neurolearning
 
 # 2. Configurar el archivo de variables de entorno y generar secretos fuertes
 cp .env.example .env
@@ -186,7 +186,7 @@ El modelo preentrenado de Random Forest se encuentra versionado y listo para eje
 src/backend/ml/models/attention_model.pkl
 ```
 * **Formato:** Serialización Joblib compatible con Scikit-Learn 1.3+.
-* **Dimensiones de Entrada:** Vector cinemático normalizado 5D (`[inactividad_ms, clicks, scroll_px, tiempo_permanencia_sec, tab_hidden]`).
+* **Dimensiones de Entrada:** Vector cinemático normalizado 5D (`[tiempo_inactividad_seg, frecuencia_clicks, velocidad_scroll_px_s, tiempo_permanencia_seg, cambios_pestana]`).
 * **Carga en Memoria:** Administrado de forma transparente por el ciclo `lifespan` en `app/main.py` al encender el servicio.
 
 ---
@@ -207,13 +207,14 @@ Si ya cuenta con una plataforma Moodle en producción o en otro servidor:
    * Diríjase a: *Administración del sitio > Extensiones > Módulos de actividad > NeuroLearn Adaptativo*.
    * Verifique los parámetros:
      * **URL de la API (Cliente):** `http://localhost:8010`
-     * **URL Interna de la API (Servidor):** `http://neurolearn_api:8000`
+     * **URL Interna de la API (Servidor):** `http://neurolearn_api:8000` *(validada con `PARAM_RAW_TRIMMED` para admitir hostnames internos de Docker/Kubernetes)*.
+     * **Identificador de Sitio (`site_id`):** `default` *(o identificador de campus como `espoch-grado` en despliegues multi-instancia)*.
      * **Clave Secreta Compartida:** el mismo valor de `MOODLE_NEUROLEARN_SECRET_KEY` definido en `.env`. En Docker, `api_client.php` la lee directamente del entorno del contenedor; no la escriba en el repositorio.
      * **Habilitar Seguimiento a Docentes:** Desmarcado (`0`) por defecto
 
 3. **Dónde aparece la actividad:**
-   * El plugin **no se agrega desde la página principal del sitio**. Primero cree o abra un **curso**, active el modo edición y pulse *Añadir una actividad o recurso*; en la pestaña **Actividades** verá **NeuroLearn Adaptive**.
-   * Cree una lectura, configure el tiempo mínimo y el umbral de atención, y guarde. El Gradebook creará automáticamente el ítem de calificación asociado.
+    * *El plugin **no se agrega desde la página principal del sitio**. Primero cree o abra un **curso**, active el modo edición y pulse *Añadir una actividad o recurso*; en la pestaña **Actividades** verá **NeuroLearn Adaptive**.*
+    * **Pestaña Quizzes (Active Recall):** cada actividad incluye la pestaña `Quizzes (Active Recall)` (`quizzes.php`) donde el docente carga 1 o varios quizzes del Tema X de forma plana (manual, **CSV**, **JSON** o **Aiken**, con vista previa y plantillas). Se respaldan/restauran en `.mbz`, se sincronizan vía HMAC (`PUT /api/v1/activities/{id}/quizzes/sync`) y se reconcilian automáticamente cada 15 min mediante tarea programada (`\mod_neurolearn\task\sync_pending_quizzes`).
 
 ---
 
@@ -223,7 +224,7 @@ Si ya cuenta con una plataforma Moodle en producción o en otro servidor:
 | :--- | :--- | :--- |
 | `Bind for 0.0.0.0:8080 failed: port is already allocated` | Otro servicio (p. ej. Airflow) ocupa el puerto | Cambie `MOODLE_PORT` en `.env` por uno libre y ejecute `docker compose up -d` |
 | La actividad no aparece en *Añadir una actividad o recurso* | Se está en la portada del sitio o el plugin no se registró | Abra un **curso** con edición activa; si persiste, ejecute `docker compose exec moodle_app php /bitnami/moodle/admin/cli/upgrade.php --non-interactive` |
-| `Invalid permissions detected when trying to create a directory` | Scripts CLI ejecutados como `root` dejaron cachés con propietario incorrecto | `docker compose exec -u root moodle_app sh -c "chown -R daemon:root /bitnami/moodledata"` |
+| `Invalid permissions detected when trying to create a directory` | Scripts CLI ejecutados como `root` dejaron cachés con propietario incorrecto | `docker compose exec -u root moodle_app sh /opt/neurolearn-scripts/fix_moodle_permissions.sh` *(y el `docker-compose.yml` v3 persiste `/bitnami/moodledata` en volumen dedicado)* |
 | El modal de *Active Recall* no se despliega | Faltaban los bundles AMD (`amd/build/*.min.js`) | Actualice `mod_neurolearn.zip`, reinstale y purgue cachés con `docker compose exec moodle_app php /bitnami/moodle/admin/cli/purge_caches.php` |
 | El tracking no envía telemetría | La URL pública del API no coincide con el puerto de FastAPI | Verifique `mod_neurolearn/api_url` en la configuración del plugin (por defecto `http://localhost:8010`) |
 
@@ -249,6 +250,12 @@ El sistema implementa una política de **discriminación estricta de telemetría
 ## 🧪 7. Protocolo de Pruebas Automatizadas (PI-01 a PI-04)
 
 El repositorio incluye la suite integral de pruebas de integración en [`tests/test_fase_2_integration.py`](tests/test_fase_2_integration.py). La suite usa las mismas firmas HMAC que el plugin real y valida el ciclo completo:
+
+```bash
+  # Suite v3 (embebida en memoria sin requerir Docker, valida PI-04 a PI-10)
+  python tests/test_v3_custom_quizzes.py
+  ```
+  * **PI-05 a PI-10 (Suite v3):** sincronización HMAC con integridad SHA-256 del cuerpo y anti-replay, aislamiento Tema X/Tema Y y multi-campus (`site_id`), modo `custom_only` vacío vs. respaldo, histéresis de 3 ventanas, cooldown real post-respuesta con backoff +50%, tope/no-repetición, lectura teclado/táctil, y finalización limpia con 0 quizzes o con quiz pendiente (`ignorada`).
 
 ```bash
 # Requisitos: stack levantado y variables de entorno exportadas.
@@ -278,17 +285,20 @@ python tests/test_fase_2_integration.py
 
 ## 📚 8. Documentos de Soporte para la Defensa Técnica
 
-Para una revisión técnica exhaustiva por parte del Tribunal Evaluador, consulte la carpeta [`docs/`](docs/):
-1. **[`docs/arquitectura_y_estructura_fase_2_v3.txt`](docs/arquitectura_y_estructura_fase_2_v3.txt):** Memoria de arquitectura de 4 capas, topología de red dual y resolución de compatibilidad PostgreSQL 17.
-2. **[`docs/directrices_optimizacion_tecnica.txt`](docs/directrices_optimizacion_tecnica.txt):** Estándares de calidad de código Moodle, passive event listeners y reglas asíncronas en FastAPI.
-3. **[`docs/optimizaciones_fase_2.txt`](docs/optimizaciones_fase_2.txt):** Análisis de optimización de bases de datos relacionales para cohortes masivas (1-N estudiantes), índices compuestos B-Tree y buffers de reintento.
-4. **[`docs/errores_y_soluciones.txt`](docs/errores_y_soluciones.txt):** Bitácora transparente de incidencias técnicas encontradas durante la Fase 2 y su solución en ingeniería.
-5. **[`docs/guia_uso_plugin.txt`](docs/guia_uso_plugin.txt):** Guía detallada paso a paso para la instalación, parametrización de umbrales cognitivos y explotación del Dashboard analítico.
-6. **[`docs/auditoria_mod_neurolearn_fase_2.md`](docs/auditoria_mod_neurolearn_fase_2.md):** Auditoría técnica con bitácora de pruebas, evidencia reproducible y fichas de corrección (backup, Gradebook, privacidad, eventos, JS).
-7. **[`docs/generar_zip_plugin.py`](docs/generar_zip_plugin.py):** Empaquetador del plugin con permisos POSIX correctos y verificación automática antes de subirlo a Moodle.
-8. **[`docs/errores_encontrados_neurolearning.txt`](docs/errores_encontrados_neurolearning.txt):** Versión en texto plano de los 15 errores encontrados, explicados paso a paso desde la instalación del plugin.
+  Para una revisión técnica exhaustiva, consulte la carpeta [`docs/`](docs/):
+  1. **[`docs/EQUIPO.md`](docs/EQUIPO.md):** Ficha oficial del equipo para el Jurado.
+  2. **[`docs/arquitectura_v3.txt`](docs/arquitectura_v3.txt):** Arquitectura actualizada v3.0, topología Docker, flujo HMAC dual y estructura exacta del repositorio.
+  3. **[`docs/guia_uso_plugin.txt`](docs/guia_uso_plugin.txt):** Guía de instalación, permisos Docker, configuración global, carga plana de quizzes (CSV/JSON/Aiken) y uso docente/estudiantil.
+  4. **[`docs/v3_backlog.txt`](docs/v3_backlog.txt):** Registro cronológico de implementación v3, mitigaciones de errores, incidencias resueltas y evidencias de pruebas.
+  5. **[`docs/v3_problemas_implementacion_universidad_espoch_y_mejoras.txt`](docs/v3_problemas_implementacion_universidad_espoch_y_mejoras.txt):** Análisis de despliegue universitario (ESPOCH), riesgos de el plugin en entornos ya en producción, escalabilidad, compatibilidad y roadmap de mejoras (v3–v5).
+  6. **[`docs/v3_evaluacion_frecuencia_y_repeticion_quizzes_active_recall.txt`](docs/v3_evaluacion_frecuencia_y_repeticion_quizzes_active_recall.txt):** Auditoría técnica y neurocognitiva de los disparadores de Active Recall.
 
 ---
 
 ## ⚖️ Licencia
-Este proyecto está licenciado bajo la **GNU General Public License v3.0 (GPL-3.0)** en concordancia con los estándares de software libre del ecosistema Moodle y las bases del concurso PoliByte 2026. Consulte el archivo [`LICENSE`](LICENSE) para más detalles.
+
+Este proyecto está licenciado bajo la **GNU Affero General Public License v3.0 (AGPL-3.0)**.
+
+NeuroLearn es software libre. Puede usarse, modificarse y redistribuirse bajo los términos de la AGPL v3, conservando la autoría original y la misma licencia en las obras derivadas. Se permite la prestación de servicios relacionados con el software, como soporte e implementación.
+
+Para más información, consulte el archivo [`LICENSE`](LICENSE).
