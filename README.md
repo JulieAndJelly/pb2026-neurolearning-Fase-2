@@ -87,6 +87,8 @@ A continuación se ilustra la arquitectura de componentes e interacción distrib
 
 ![Arquitectura del Sistema](docs/arquitectura.png)
 
+> *Nota v3.0: el diagrama anterior refleja el flujo base de Fase 2; en la v3.0 el disparo incorpora histéresis de 3 ventanas (15 s), período refractario post-respuesta de 90–120 s con backoff progresivo (+50%) y consolidación vía `POST /api/v1/sessions/{id}/finalize` (ver [`docs/arquitectura_v3.txt`](docs/arquitectura_v3.txt)).*
+
 ---
 
 ### Flujo de Interacción y Protocolo de Comunicación
@@ -94,7 +96,7 @@ A continuación se ilustra la arquitectura de componentes e interacción distrib
 2. **Topología de Red Dual (Bifurcación Server-to-Server vs. Client-to-Server):**
    * El backend PHP de Moodle emplea la URL de red privada interna `http://neurolearn_api:8000` para comunicación cURL instantánea (< 1 ms).
    * El navegador del estudiante utiliza la URL pública expuesta `http://localhost:8010` (o dominio HTTPS público en producción) para el envío asíncrono de telemetría mediante `fetch()`.
-3. **Mapeo de Inferencia y Disparo Adaptativo:** La inferencia en RAM clasifica la ventana en tres estados: `Alta` (atención activa fluida), `Media` (lectura sostenida normal) y `Baja` (inactividad prolongada o tab oculto). Al cruzar el umbral configurable (por defecto 0.40) y respetando el *cooldown* de 30 segundos, se envía el microquiz para estimular la corteza prefrontal.
+3. **Mapeo de Inferencia y Disparo Adaptativo:** La inferencia en RAM clasifica la ventana en tres estados: `Alta` (atención activa fluida), `Media` (lectura sostenida normal) y `Baja` (inactividad prolongada o tab oculto). Al cruzar el umbral configurable (por defecto 0.40) de forma sostenida (3 ventanas = 15 s) y respetando el período refractario post-respuesta (90–120 s con backoff +50%), se envía el microquiz para estimular la corteza prefrontal.
 
 ---
 
@@ -213,7 +215,7 @@ Si ya cuenta con una plataforma Moodle en producción o en otro servidor:
      * **Habilitar Seguimiento a Docentes:** Desmarcado (`0`) por defecto
 
 3. **Dónde aparece la actividad:**
-    * *El plugin **no se agrega desde la página principal del sitio**. Primero cree o abra un **curso**, active el modo edición y pulse *Añadir una actividad o recurso*; en la pestaña **Actividades** verá **NeuroLearn Adaptativo**.*
+    * *El plugin **no se agrega desde la página principal del sitio**. Primero cree o abra un **curso**, active el modo edición y pulse «Añadir una actividad o recurso»; en la pestaña **Actividades** verá **NeuroLearn Adaptativo**.*
     * **Pestaña Quizzes (Active Recall):** cada actividad incluye la pestaña `Quizzes (Active Recall)` (`quizzes.php`) donde el docente carga 1 o varios quizzes del Tema X de forma plana (manual, **CSV**, **JSON** o **Aiken**, con vista previa y plantillas). Se respaldan/restauran en `.mbz`, se sincronizan vía HMAC (`PUT /api/v1/activities/{id}/quizzes/sync`) y se reconcilian automáticamente cada 15 min mediante tarea programada (`\mod_neurolearn\task\sync_pending_quizzes`).
 
 ---
@@ -223,9 +225,9 @@ Si ya cuenta con una plataforma Moodle en producción o en otro servidor:
 | Síntoma | Causa | Solución |
 | :--- | :--- | :--- |
 | `Bind for 0.0.0.0:8080 failed: port is already allocated` | Otro servicio (p. ej. Airflow) ocupa el puerto | Cambie `MOODLE_PORT` en `.env` por uno libre y ejecute `docker compose up -d` |
-| La actividad no aparece en *Añadir una actividad o recurso* | Se está en la portada del sitio o el plugin no se registró | Abra un **curso** con edición activa; si persiste, ejecute `docker compose exec moodle_app php /bitnami/moodle/admin/cli/upgrade.php --non-interactive` |
+| La actividad no aparece en *Añadir una actividad o recurso* | Se está en la portada del sitio o el plugin no se registró | Abra un **curso** con edición activa; si persiste, ejecute `docker compose exec -u daemon moodle_app php /bitnami/moodle/public/admin/cli/upgrade.php --non-interactive` |
 | `Invalid permissions detected when trying to create a directory` | Scripts CLI ejecutados como `root` dejaron cachés con propietario incorrecto | `docker compose exec -u root moodle_app sh /opt/neurolearn-scripts/fix_moodle_permissions.sh` *(y el `docker-compose.yml` v3 persiste `/bitnami/moodledata` en volumen dedicado)* |
-| El modal de *Active Recall* no se despliega | Faltaban los bundles AMD (`amd/build/*.min.js`) | Actualice `mod_neurolearn.zip`, reinstale y purgue cachés con `docker compose exec moodle_app php /bitnami/moodle/admin/cli/purge_caches.php` |
+| El modal de *Active Recall* no se despliega | Faltaban los bundles AMD (`amd/build/*.min.js`) | Actualice `mod_neurolearn.zip`, reinstale y purgue cachés con `docker compose exec -u daemon moodle_app php /bitnami/moodle/public/admin/cli/purge_caches.php` |
 | El tracking no envía telemetría | La URL pública del API no coincide con el puerto de FastAPI | Verifique `mod_neurolearn/api_url` en la configuración del plugin (por defecto `http://localhost:8010`) |
 
 Para inspeccionar la instalación: `docker compose logs -f moodle_app` y `docker compose ps`.
@@ -247,9 +249,9 @@ El sistema implementa una política de **discriminación estricta de telemetría
 
 ---
 
-## 🧪 7. Protocolo de Pruebas Automatizadas (PI-01 a PI-04)
+## 🧪 7. Protocolo de Pruebas Automatizadas (PI-01 a PI-10)
 
-El repositorio incluye la suite integral de pruebas de integración en [`tests/test_fase_2_integration.py`](tests/test_fase_2_integration.py). La suite usa las mismas firmas HMAC que el plugin real y valida el ciclo completo:
+El repositorio incluye las suites integrales de pruebas de integración en [`tests/test_fase_2_integration.py`](tests/test_fase_2_integration.py) y [`tests/test_v3_custom_quizzes.py`](tests/test_v3_custom_quizzes.py). Ambas usan las mismas firmas HMAC que el plugin real y validan el ciclo completo:
 
 ```bash
   # Suite v3 (embebida en memoria sin requerir Docker, valida PI-04 a PI-10)

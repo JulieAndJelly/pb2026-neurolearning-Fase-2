@@ -3,6 +3,7 @@ NEUROLEARN — EVALUACIÓN DE FRECUENCIA DE QUIZZES Y DISEÑO DE DISPARADORES
 CON TIEMPOS DE ESPERA RECOMENDADOS POR LA NEUROCIENCIA
 ================================================================================
 Base auditada: commit fef6982 + análisis directo de `attention_model.pkl`
+Estado       : IMPLEMENTADO EN v3.0 (auditoría histórica que originó los cambios v3)
 Archivos     : `event_tracker.js`, `active_recall_modal.js`, `feature_extractor.py`,
                `neuro_engine.py`, `interventions.py`, `analytics_models.py`
 ================================================================================
@@ -95,7 +96,7 @@ Justificación breve de estos tiempos:
 
 3. NUEVO ALGORITMO DE DISPARADORES PARA v3 (INTEGRADO EN PLANIFICACIÓN)
 --------------------------------------------------------------------------------
-Flujo exacto a implementar en v3 (ver tareas `V3-02`, `V3-04`..`V3-06`, `V3-11`, `V3-12`):
+Flujo exacto a implementar en v3 (ver tareas `V3-02`, `V3-04`..`V3-06`, `V3-10`, `V3-12`):
 
   1. En cliente (`event_tracker.js` + `active_recall_modal.js`):
      - Al abrir modal: `isModalOpen = true` (suspende envío de batches).

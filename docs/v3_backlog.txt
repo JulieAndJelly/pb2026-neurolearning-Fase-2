@@ -6,7 +6,7 @@ Proyecto      : NeuroLearn — Plugin Moodle (mod_neurolearn) + FastAPI ML
 Línea base    : commit fef6982 (Fase 2 v2.1)
 Versión final : v3.0 (Build 2026121500)
 Fecha         : 2026-12-02
-Estado Global : COMPLETADO Y VALIDADO (LISTO PARA REVISIÓN LOCAL — SIN PUSH)
+Estado Global : COMPLETADO Y VALIDADO (PUBLICADO EN origin/main)
 ================================================================================
 
 RESUMEN POR FASES
@@ -15,9 +15,9 @@ RESUMEN POR FASES
 [FASE 1] Backend FastAPI v3 + Motor de Disparo Neurocognitivo    -> [COMPLETADA]
 [FASE 2] Plugin Moodle: Pestaña Quizzes + Importador + Cron Sync -> [COMPLETADA]
 [FASE 3] Frontend AMD v3 + Backup/Restore .mbz + Idiomas + ZIP   -> [COMPLETADA]
-[FASE 4] Suite Automatizada (PI-01..PI-09) + Auditoría Estática  -> [COMPLETADA]
+[FASE 4] Suite Automatizada (PI-01..PI-10) + Auditoría Estática  -> [COMPLETADA]
 
-MITIGACIONES IMPLEMENTADAS PARA LOS RIESGOS DE LA OPCIÓN B
+MITIGACIONES IMPLEMENTADAS PARA LOS RIESGOS DE v3
 --------------------------------------------------------------------------------
 1. Split-brain / caída de FastAPI al guardar:
    -> `quizzes_sync_pending` + `quizzes_last_sync` en `mdl_neurolearn`,
@@ -141,10 +141,9 @@ REGISTRO DE INCIDENCIA CRÍTICA Y CORRECCIONES POST-PRUEBA (v3.0.1)
           `daemon:root` en `moodledata` y `mod_neurolearn` y correr `upgrade.php` /
           `purge_caches.php` siempre como `daemon` (elimina error de permisos).
 [V3-20] Saneamiento de documentación del repositorio:
-        - Movidos 12 archivos obsoletos de Fase 2 a `_docs_en_desuso/` (con índice
-          `LEEME_ARCHIVOS_EN_DESUSO.txt`, fuera de commits para retiro manual).
+        - Retirados los documentos obsoletos de Fase 2 del repositorio.
         - Creado `docs/arquitectura_v3.txt` y actualizados `docs/guia_uso_plugin.txt`,
-          `docs/v3_validaciones_pruebas_plugin.txt`, `docs/v3_problemas_*` y `readme_v3.md`.
+          `docs/v3_problemas_implementacion_universidad_espoch_y_mejoras.txt` y `README.md`.
 [V3-21] Verificación final integral v3.0.2:
         - `mod_neurolearn.zip` reempaquetado (`39/39`, `0644`), Node.js harness de
           `active_recall_modal.js` (0 opciones marcadas + barajado verificado),

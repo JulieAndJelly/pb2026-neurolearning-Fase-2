@@ -90,7 +90,7 @@ respaldos institucionales, pero introduce 6 riesgos concretos en universidad:
   `pool_size=20 + max_overflow=30` por worker excede `max_connections=100` de
   PostgreSQL al escalar workers (falta PgBouncer). Además, `analytics.py:68-74`
   carga TODOS los `AttentionScore` en RAM de Python en vez de agregar en SQL.
-- Operación: sin Alembic, sin rate limiting y `/health` no valida PostgreSQL.
+- Operación: sin Alembic ni rate limiting (en v3.0 `/health` ya valida PostgreSQL).
 
 
 4. PROBLEMAS DE COMPATIBILIDAD
@@ -98,12 +98,12 @@ respaldos institucionales, pero introduce 6 riesgos concretos en universidad:
 - Moodle y BD: `version.php` exige Moodle 4.3+ (`core_external\external_api`),
   incompatible sin adaptación con Moodle 3.11 / 4.1 LTS aún muy comunes; y solo
   se probó con PostgreSQL 17 (no con MariaDB/MySQL institucional).
-- Móvil y Moodle App: sin listeners táctiles/teclado en v2.1 (se corrige en v3)
+- Móvil y Moodle App: sin listeners táctiles/teclado en v2.1 (corregido en v3.0)
   y sin soporte `db/mobile.php` para la Moodle App (muy usada por estudiantes).
 - Temas y Bootstrap 4 vs 5: `view.php` y `report.php` usan clases BS4 (`ml-2`,
   `badge-success`, `font-weight-bold`) deprecadas en Moodle 4.5/5.x (BS5).
-- Accesibilidad (WCAG 2.2 AA): `active_recall_modal.js` carece de `role="dialog"`,
-  `aria-modal` y focus trap (a corregir en v3).
+- Accesibilidad (WCAG 2.2 AA): en v2.1 `active_recall_modal.js` carecía de
+  `role="dialog"`, `aria-modal` y focus trap (corregido en v3.0).
 - Dependencias Python sin pin (`>=` en `requirements.txt`): riesgo de romper
   `attention_model.pkl` al cambiar versión de `scikit-learn`.
 
@@ -112,11 +112,12 @@ respaldos institucionales, pero introduce 6 riesgos concretos en universidad:
 --------------------------------------------------------------------------------
   Versión | Mejora                                         | Dificultad | Esfuerzo
   --------+------------------------------------------------+------------+---------
-  v3.0    | Pestaña Quizzes Opción B (CRUD+CSV/JSON/Aiken) | MEDIA      | 4-5 días
-  v3.0    | Disparadores neurocognitivos + fix timer error | BAJA-MEDIA | 1.5-2 d
-  v3.0    | Listeners teclado/táctil + quitar coords (x,y) | BAJA       | 1 día
-  v3.0    | Accesibilidad modal WCAG + clases Bootstrap 5  | BAJA       | 1-2 días
-  v3.0    | Desacoplar nota sumativa de atención (config.) | BAJA       | 1 día
+  v3.0    | [HECHO] Pestaña Quizzes (CRUD+CSV/JSON/Aiken)  | MEDIA      | 4-5 días
+  v3.0    | [HECHO] Disparadores neurocognitivos + fix err | BAJA-MEDIA | 1.5-2 d
+  v3.0    | [HECHO] Listeners teclado/táctil + sin (x,y)   | BAJA       | 1 día
+  v3.0    | [HECHO] Modal WCAG (`role="dialog"`, trap)     | BAJA       | 1 día
+  v3.1    | Migrar clases Bootstrap 4 -> 5 (`view`/`rep.`) | BAJA       | 1 día
+  v3.1    | Desacoplar nota sumativa de atención (config.) | BAJA       | 1 día
   v3.1    | Imágenes y visor PDF integrado (`maxfiles`)    | MEDIA      | 4-6 días
   v3.1    | ONNX/NumPy sin Pandas + threadpool + lock deps | MEDIA      | 3-5 días
   v3.1    | Agregación SQL en `analytics.py` + Alembic     | MEDIA      | 4-5 días

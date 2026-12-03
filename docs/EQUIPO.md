@@ -28,7 +28,7 @@ Este documento consolida la información oficial requerida por la **Comisión Ac
 * **Privacidad & GDPR:** Cero captura de video, webcam o audio. Únicamente se procesan vectores cinemáticos normalizados del puntero y desplazamiento.
 
 ### 3.2. Modelos de Inteligencia Artificial Incorporados
-* **Modelo Base / Algoritmo:** `RandomForestClassifier` (100 estimadores) entrenado con Scikit-Learn 1.3+.
+* **Modelo Base / Algoritmo:** `RandomForestClassifier` (80 estimadores) entrenado con Scikit-Learn 1.3+.
 * **Versión y Configuración:** Serialización `attention_model.pkl` vía Joblib optimizada para evaluación en RAM.
 * **Entorno de Inferencia:** CPU Local (Inferencia en RAM mediante FastAPI Lifespan Manager, latencia < 15ms). Declaración de **100% de inferencia offline** sin dependencia de APIs externas en la nube.
 

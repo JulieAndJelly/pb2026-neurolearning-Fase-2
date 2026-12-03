@@ -62,22 +62,29 @@ Línea base     : Versión 3.0 (Quizzes Personalizados Planos por Tema X,
 4. ESTRUCTURA ACTUAL DEL REPOSITORIO
 --------------------------------------------------------------------------------
   /
-  ├── docker-compose.yml                # Stack 4 servicios + moodle_moodledata
+  ├── .github/PULL_REQUEST_TEMPLATE.md  # Plantilla oficial de Pull Request
+  ├── .gitignore                        # Exclusiones de entorno local y caché
   ├── .env.example                      # Plantilla de entorno y NEUROLEARN_SITE_ID
-  ├── mod_neurolearn.zip                # ZIP instalable v3.0 (raíz neurolearn/, 0644)
+  ├── LICENSE                           # Licencia GNU AGPL-3.0
   ├── README.md                         # Documentación principal
+  ├── docker-compose.yml                # Stack 4 servicios + moodle_moodledata
+  ├── mod_neurolearn.zip                # ZIP instalable v3.0 (raíz neurolearn/, 0644)
   ├── scripts/
   │   ├── seed_demo.php                 # Crea curso, actividad, 3 quizzes Tema X y alumno
   │   └── fix_moodle_permissions.sh     # Corrige permisos moodledata/plugin y ejecuta CLI como daemon
   ├── src/
   │   ├── scripts/package_plugin.py     # Empaquetador oficial con verificación AMD y 0644
-  │   ├── backend/app/
-  │   │   ├── main.py                   # Lifespan ML en RAM + /health v3.0.0 (chequea BD)
-  │   │   ├── core/                     # config.py, database.py, security.py, seed.py
-  │   │   ├── models/analytics_models.py# sesiones, eventos, attention_scores, quizzes, intervenciones, auth_nonces
-  │   │   ├── schemas/                  # event_schemas.py, moodle_schemas.py, quiz_schemas.py
-  │   │   ├── services/                 # feature_extractor.py, neuro_engine.py
-  │   │   └── api/v1/endpoints/         # moodle_auth, events, interventions, sessions, analytics, quizzes
+  │   ├── backend/
+  │   │   ├── Dockerfile                # Imagen Python 3.11 + Uvicorn
+  │   │   ├── requirements.txt          # Dependencias FastAPI / SQLAlchemy / Scikit-Learn
+  │   │   ├── ml/models/attention_model.pkl # Clasificador Random Forest en RAM
+  │   │   └── app/
+  │   │       ├── main.py               # Lifespan ML en RAM + /health v3.0.0 (chequea BD)
+  │   │       ├── core/                 # config.py, database.py, security.py, seed.py
+  │   │       ├── models/analytics_models.py # sesiones, eventos, attention_scores, quizzes, intervenciones, auth_nonces
+  │   │       ├── schemas/              # event_schemas.py, moodle_schemas.py, quiz_schemas.py
+  │   │       ├── services/             # feature_extractor.py, neuro_engine.py
+  │   │       └── api/                  # router.py + v1/endpoints/{moodle_auth, events, interventions, sessions, analytics, quizzes}
   │   └── moodle-plugin/mod_neurolearn/
   │       ├── version.php (2026121500), lib.php, mod_form.php, view.php, report.php,
   │       │   quizzes.php, index.php, settings.php, styles.css
@@ -87,6 +94,7 @@ Línea base     : Versión 3.0 (Quizzes Personalizados Planos por Tema X,
   │       │                             # event/*, privacy/provider
   │       ├── backup/moodle2/           # Backup/restore incluyendo neurolearn_questions
   │       ├── amd/{src,build}/          # event_tracker, active_recall_modal, dashboard_widget
+  │       ├── pix/icon.svg              # Ícono SVG del módulo de actividad
   │       └── lang/{es,en}/neurolearn.php (172 claves en paridad 100%)
   ├── tests/
   │   ├── test_fase_2_integration.py    # PI-01 a PI-04 (stack Docker vivo)
