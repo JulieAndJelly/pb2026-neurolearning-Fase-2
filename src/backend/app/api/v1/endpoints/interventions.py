@@ -1,3 +1,5 @@
+from datetime import datetime
+import json
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy import select
@@ -55,10 +57,21 @@ async def respond_to_intervention(
             respuesta_correcta=quiz.respuesta_correcta,
         )
 
-    # Evaluación de la respuesta
-    es_correcta = (payload.respuesta_seleccionada.strip().lower() == quiz.respuesta_correcta.strip().lower())
+    # Evaluación de la respuesta (soporta comparación por texto normalizado y por correct_index)
+    selected_norm = payload.respuesta_seleccionada.strip().lower()
+    expected_answer = quiz.respuesta_correcta
+    if quiz.correct_index is not None:
+        try:
+            opciones = json.loads(quiz.opciones_json)
+            if 0 <= int(quiz.correct_index) < len(opciones):
+                expected_answer = str(opciones[int(quiz.correct_index)])
+        except (ValueError, TypeError):
+            pass
+
+    es_correcta = (selected_norm == expected_answer.strip().lower())
 
     intervencion.estado = "respondida"
+    intervencion.fecha_respuesta = datetime.utcnow()
     intervencion.respuesta_dada = payload.respuesta_seleccionada
     intervencion.tiempo_respuesta_seg = payload.tiempo_respuesta_seg
     intervencion.es_correcta = es_correcta
@@ -66,12 +79,12 @@ async def respond_to_intervention(
     await db.commit()
 
     feedback = quiz.explicacion if quiz.explicacion else (
-        "¡Excelente razonamiento!" if es_correcta else f"La alternativa correcta es: '{quiz.respuesta_correcta}'."
+        "¡Excelente razonamiento!" if es_correcta else f"La alternativa correcta es: '{expected_answer}'."
     )
 
     return InterventionResponseResult(
         status="success",
         es_correcta=es_correcta,
         feedback=feedback,
-        respuesta_correcta=quiz.respuesta_correcta
+        respuesta_correcta=expected_answer
     )

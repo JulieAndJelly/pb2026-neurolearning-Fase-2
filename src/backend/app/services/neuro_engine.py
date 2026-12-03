@@ -1,21 +1,29 @@
 import json
 import random
 from datetime import datetime, timedelta
-from typing import Tuple, Optional, Dict, Any
+from typing import Any, Dict, Optional, Tuple
+
+from sqlalchemy import and_, select
 from sqlalchemy.ext.asyncio import AsyncSession
-from sqlalchemy import select, and_
+
 from app.core.config import settings
-from app.models.analytics_models import Sesion, AttentionScore, Intervencion, Quiz
+from app.models.analytics_models import AttentionScore, Intervencion, Quiz, Sesion
 from app.schemas.event_schemas import QuizOptionPayload
 
-COOLDOWN_SECONDS_BETWEEN_INTERVENTIONS = 30.0
+# Tiempo base recomendado según neurociencia cognitiva (Sweller / Task-Switching):
+# mínimo 90 s de período refractario tras responder el modal, con backoff progresivo +50%.
+DEFAULT_COOLDOWN_SECONDS = 90.0
+COOLDOWN_BACKOFF_FACTOR = 0.5
+DEFAULT_HYSTERESIS_WINDOWS = 3
+DEFAULT_MAX_INTERVENTIONS = 4
+
 
 class NeurocognitiveEngine:
     """
     Motor neurocognitivo basado en principios de:
-    - Atención Sostenida y Fatiga Mental
-    - Active Recall (recuperación deliberada de memoria)
-    - Teoría de Carga Cognitiva de Sweller (cooldown para no saturar al estudiante)
+    - Atención Sostenida y Fatiga Mental (histéresis sostenida, no ventanas aisladas)
+    - Active Recall (recuperación deliberada con banco específico del Tema X)
+    - Teoría de Carga Cognitiva de Sweller (período refractario post-respuesta y backoff)
     """
 
     @staticmethod
@@ -34,6 +42,17 @@ class NeurocognitiveEngine:
         return round(float(min(max(score, 0.0), 1.0)), 3)
 
     @staticmethod
+    def compute_effective_cooldown(base_cooldown_sec: float, answered_count: int) -> float:
+        """
+        Calcula el período refractario efectivo con backoff progresivo (+50% por quiz adicional).
+        Ejemplo con base 90 s: tras 1er quiz -> 90 s; tras 2do -> 135 s; tras 3ro -> 180 s.
+        """
+        base = max(30.0, min(600.0, float(base_cooldown_sec or DEFAULT_COOLDOWN_SECONDS)))
+        if answered_count <= 1:
+            return base
+        return round(base * (1.0 + COOLDOWN_BACKOFF_FACTOR * (answered_count - 1)), 2)
+
+    @staticmethod
     async def evaluate_intervention_trigger(
         session_id: int,
         attention_level: str,
@@ -41,80 +60,172 @@ class NeurocognitiveEngine:
         db: AsyncSession,
         attention_threshold: float = 0.40,
         elapsed_sec: float = 0.0,
-        min_reading_time_sec: float = 0.0
+        min_reading_time_sec: float = 0.0,
+        activity_id: Optional[int] = None,
+        site_id: str = "default",
+        quiz_source_mode: str = "custom_with_fallback",
+        cooldown_seconds: float = DEFAULT_COOLDOWN_SECONDS,
+        max_interventions: int = DEFAULT_MAX_INTERVENTIONS,
+        allow_repeat_questions: bool = False,
+        hysteresis_windows: int = DEFAULT_HYSTERESIS_WINDOWS,
+        modal_open: bool = False,
     ) -> Tuple[bool, Optional[int], Optional[QuizOptionPayload], str]:
         """
-        Evalúa si la caída en la atención amerita el despliegue de un microquiz sobre Moodle.
+        Evalúa si una caída SOSTENIDA de atención amerita un microquiz del Tema X.
         Retorna: (trigger_intervention, intervention_id, quiz_payload, reason)
         """
-        # El tiempo mínimo de lectura es una regla pedagógica de la actividad:
-        # no interrumpir al estudiante antes de que haya asimilado el contenido.
+        # 1. Nunca interrumpir si el modal ya está abierto en el cliente.
+        if modal_open:
+            return False, None, None, "Modal de Active Recall actualmente abierto; disparo en pausa."
+
+        # 2. Colchón inicial pedagógico: respetar tiempo mínimo antes del primer quiz.
         if float(elapsed_sec) < float(min_reading_time_sec or 0.0):
             return False, None, None, "Tiempo mínimo de lectura aún no alcanzado."
 
         threshold = min(max(float(attention_threshold or 0.40), 0.10), 0.90)
 
-        # Si la atención es adecuada, no interrumpir el flujo de lectura.
-        if attention_level != "Baja" and attention_score >= threshold:
+        # 3. Evaluación coherente con el umbral configurado por el docente.
+        # (Corrige el bug de v2.1 donde `attention_level == 'Baja'` anulaba el umbral.)
+        if float(attention_score) >= threshold:
             return False, None, None, "Nivel de atención adecuado para la asimilación."
 
-        # Regla de Cooldown: Evitar sobrecarga cognitiva si hubo intervención reciente
-        cutoff_time = datetime.utcnow() - timedelta(seconds=COOLDOWN_SECONDS_BETWEEN_INTERVENTIONS)
-        recent_stmt = select(Intervencion).where(
-            and_(
-                Intervencion.sesion_id == session_id,
-                Intervencion.fecha >= cutoff_time
-            )
+        # 4. Consultar historial de intervenciones de la sesión.
+        interv_stmt = (
+            select(Intervencion)
+            .where(Intervencion.sesion_id == session_id)
+            .order_by(Intervencion.id.desc())
         )
-        recent_res = await db.execute(recent_stmt)
-        if recent_res.scalars().first():
-            return False, None, None, "Intervención pausada por regla de cooldown neurocognitivo (30s)."
+        interv_res = await db.execute(interv_stmt)
+        session_interventions = list(interv_res.scalars().all())
 
-        # Verificar si hay intervención pendiente sin responder
-        pending_stmt = select(Intervencion).where(
-            and_(
-                Intervencion.sesion_id == session_id,
-                Intervencion.estado == "pendiente"
-            )
-        )
-        pending_res = await db.execute(pending_stmt)
-        pending_interv = pending_res.scalars().first()
+        # 4a. Si hay una intervención pendiente sin responder, no crear otra nueva.
+        pending_interv = next((i for i in session_interventions if i.estado == "pendiente"), None)
         if pending_interv:
+            # Si fue creada muy recientemente (< 20s), no re-spamear; si es más antigua
+            # (ej. el alumno recargó la página), re-entregar la misma pregunta pendiente.
+            if (datetime.utcnow() - pending_interv.fecha) < timedelta(seconds=20):
+                return False, None, None, "Intervención pendiente ya desplegada."
             quiz_stmt = select(Quiz).where(Quiz.id == pending_interv.quiz_id)
-            q_res = await db.execute(quiz_stmt)
-            q = q_res.scalar_one_or_none()
+            q = (await db.execute(quiz_stmt)).scalar_one_or_none()
             if q:
                 payload = QuizOptionPayload(
                     id=q.id,
                     pregunta=q.pregunta,
                     opciones=json.loads(q.opciones_json),
                     dificultad=q.dificultad,
-                    tema=q.tema
+                    tema=q.tema,
                 )
                 return True, pending_interv.id, payload, "Estímulo de Active Recall pendiente de respuesta."
+            return False, None, None, "Intervención pendiente sin pregunta asociada."
 
-        # Seleccionar pregunta no utilizada previamente en la sesión
-        used_stmt = select(Intervencion.quiz_id).where(Intervencion.sesion_id == session_id)
-        used_res = await db.execute(used_stmt)
-        used_ids = set(used_res.scalars().all())
+        # 4b. Tope máximo de intervenciones por sesión.
+        answered_interventions = [i for i in session_interventions if i.estado == "respondida"]
+        answered_count = len(answered_interventions)
+        if max_interventions > 0 and answered_count >= max_interventions:
+            return (
+                False,
+                None,
+                None,
+                f"Tope máximo de intervenciones alcanzado ({max_interventions} por sesión).",
+            )
 
-        all_quizzes_stmt = select(Quiz)
-        all_res = await db.execute(all_quizzes_stmt)
-        all_quizzes = all_res.scalars().all()
+        # 4c. Período refractario (cooldown) REAL medido desde la RESPUESTA/CIERRE del último quiz
+        #     con backoff progresivo (+50% por cada intervención adicional).
+        if answered_interventions:
+            last_answered = max(
+                answered_interventions,
+                key=lambda item: item.fecha_respuesta or item.fecha,
+            )
+            reference_time = last_answered.fecha_respuesta or last_answered.fecha
+            effective_cooldown = NeurocognitiveEngine.compute_effective_cooldown(
+                cooldown_seconds, answered_count
+            )
+            elapsed_since_answer = (datetime.utcnow() - reference_time).total_seconds()
+            if elapsed_since_answer < effective_cooldown:
+                remaining = int(max(1, round(effective_cooldown - elapsed_since_answer)))
+                return (
+                    False,
+                    None,
+                    None,
+                    f"Descanso neurocognitivo activo ({remaining}s restantes de {int(effective_cooldown)}s).",
+                )
 
-        available = [q for q in all_quizzes if q.id not in used_ids]
-        selected_quiz = random.choice(available) if available else (random.choice(all_quizzes) if all_quizzes else None)
+        # 5. Histéresis sostenida: exigir K lotes consecutivos por debajo del umbral
+        #    (ej. K=3 -> 15 segundos continuos) para evitar falsos positivos por pausas de lectura.
+        required_windows = max(1, min(10, int(hysteresis_windows or DEFAULT_HYSTERESIS_WINDOWS)))
+        if required_windows > 1:
+            recent_scores_stmt = (
+                select(AttentionScore.score)
+                .where(AttentionScore.sesion_id == session_id)
+                .order_by(AttentionScore.id.desc())
+                .limit(required_windows)
+            )
+            recent_scores = list((await db.execute(recent_scores_stmt)).scalars().all())
+            if len(recent_scores) < required_windows or any(float(s) >= threshold for s in recent_scores):
+                return (
+                    False,
+                    None,
+                    None,
+                    f"Caída puntual observada; esperando persistencia sostenida ({required_windows} ventanas).",
+                )
 
-        if not selected_quiz:
+        # 6. Selección estricta de banco de preguntas del Tema X (Opción B).
+        used_ids = {i.quiz_id for i in session_interventions}
+        site_key = (site_id or "default").strip() or "default"
+        candidate_quizzes = []
+
+        if activity_id is not None:
+            custom_stmt = select(Quiz).where(
+                and_(
+                    Quiz.site_id == site_key,
+                    Quiz.moodle_activity_id == int(activity_id),
+                    Quiz.activo.is_(True),
+                )
+            )
+            candidate_quizzes = list((await db.execute(custom_stmt)).scalars().all())
+
+        # Si la actividad no tiene quizzes propios:
+        # - 'custom_only': NO dispara preguntas genéricas (evita contaminación temática).
+        # - 'custom_with_fallback': recurre al banco global demo (moodle_activity_id IS NULL).
+        if not candidate_quizzes:
+            if quiz_source_mode == "custom_only":
+                return (
+                    False,
+                    None,
+                    None,
+                    "Actividad en modo solo-personalizado sin preguntas cargadas para este tema.",
+                )
+            fallback_stmt = select(Quiz).where(
+                and_(
+                    Quiz.moodle_activity_id.is_(None),
+                    Quiz.activo.is_(True),
+                )
+            )
+            candidate_quizzes = list((await db.execute(fallback_stmt)).scalars().all())
+
+        if not candidate_quizzes:
             return False, None, None, "Banco de microquices vacío."
 
-        # Registrar nueva intervención pendiente
+        available = [q for q in candidate_quizzes if q.id not in used_ids]
+        if available:
+            selected_quiz = random.choice(available)
+        elif allow_repeat_questions:
+            selected_quiz = random.choice(candidate_quizzes)
+        else:
+            return (
+                False,
+                None,
+                None,
+                "Todas las preguntas del banco de esta actividad ya fueron aplicadas en la sesión.",
+            )
+
+        # 7. Registrar nueva intervención pendiente.
         nueva_intervencion = Intervencion(
             sesion_id=session_id,
             quiz_id=selected_quiz.id,
             tipo="microquiz",
             fecha=datetime.utcnow(),
-            estado="pendiente"
+            estado="pendiente",
         )
         db.add(nueva_intervencion)
         await db.flush()
@@ -124,10 +235,15 @@ class NeurocognitiveEngine:
             pregunta=selected_quiz.pregunta,
             opciones=json.loads(selected_quiz.opciones_json),
             dificultad=selected_quiz.dificultad,
-            tema=selected_quiz.tema
+            tema=selected_quiz.tema,
         )
 
-        return True, nueva_intervencion.id, payload, "Baja atención detectada: reactivación neuronal mediante Active Recall disparada."
+        return (
+            True,
+            nueva_intervencion.id,
+            payload,
+            "Baja atención sostenida detectada: reactivación neuronal mediante Active Recall disparada.",
+        )
 
     @staticmethod
     async def compute_session_summary(
@@ -139,9 +255,6 @@ class NeurocognitiveEngine:
         """
         Consolida una sesión: valida el tiempo mínimo, calcula atención retenida,
         microquices y calificación final, y marca la sesión como completada.
-
-        La nota se calcula SIEMPRE en el servidor a partir de datos persistidos;
-        nunca se acepta una calificación enviada por el cliente.
         """
         session = await db.get(Sesion, session_id)
         if not session:
@@ -149,10 +262,6 @@ class NeurocognitiveEngine:
 
         now = datetime.utcnow()
 
-        # Tiempo real de lectura reportado por la telemetría. Si no hay
-        # telemetría (p. ej. sesión abierta sin eventos) no se puede acreditar
-        # el tiempo mínimo aunque haya pasado tiempo de pared. Se acota también
-        # con el reloj de pared como defensa adicional.
         wall_elapsed = max(0.0, (now - session.fecha_inicio).total_seconds())
         active_sec = min(float(session.tiempo_activo_seg or 0.0), wall_elapsed + 5.0)
         if active_sec < float(min_reading_time_sec or 0.0):
@@ -191,9 +300,6 @@ class NeurocognitiveEngine:
                 + settings.GRADE_WEIGHT_RETENTION * retention
             )
         else:
-            # Si el motor nunca disparó un microquiz (atención sostenida), no
-            # existe evidencia de retención que penalice al estudiante: la nota
-            # se calcula únicamente con la atención observada.
             final_grade = float(grade_max) * attention_norm
 
         final_grade = round(max(0.0, min(float(grade_max), final_grade)), 2)

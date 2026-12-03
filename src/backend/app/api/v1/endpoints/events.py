@@ -131,18 +131,21 @@ async def ingest_batch_events(
 
     t_inference = (time.perf_counter() - t_start) * 1000.0
 
-    # 6. Persistencia del AttentionScore.
-    score_record = AttentionScore(
-        sesion_id=payload.session_id,
-        score=attention_score,
-        nivel=attention_level,
-        latencia_ms=round(t_inference, 2),
-        fecha=datetime.utcnow(),
-    )
-    db.add(score_record)
+    # 6. Persistencia del AttentionScore (omitida si el modal estaba abierto para
+    #    no penalizar al estudiante mientras lee y responde la pregunta).
+    if not payload.modal_open:
+        score_record = AttentionScore(
+            sesion_id=payload.session_id,
+            score=attention_score,
+            nivel=attention_level,
+            latencia_ms=round(t_inference, 2),
+            fecha=datetime.utcnow(),
+        )
+        db.add(score_record)
+        await db.flush()
 
-    # 7. Evaluación de activación de Active Recall con umbral y tiempo mínimo
-    # configurados en la actividad de Moodle (no hardcodeados en el backend).
+    # 7. Evaluación de activación de Active Recall con banco por actividad (Opción B)
+    #    y parámetros neurocognitivos configurados en Moodle.
     trigger, intervention_id, quiz_payload, reason = await NeurocognitiveEngine.evaluate_intervention_trigger(
         session_id=payload.session_id,
         attention_level=attention_level,
@@ -151,6 +154,14 @@ async def ingest_batch_events(
         attention_threshold=payload.attention_threshold,
         elapsed_sec=payload.tiempo_permanencia_sec,
         min_reading_time_sec=payload.min_reading_time_sec,
+        activity_id=payload.activity_id,
+        site_id=payload.site_id,
+        quiz_source_mode=payload.quiz_source_mode,
+        cooldown_seconds=payload.cooldown_seconds,
+        max_interventions=payload.max_interventions,
+        allow_repeat_questions=payload.allow_repeat_questions,
+        hysteresis_windows=payload.hysteresis_windows,
+        modal_open=payload.modal_open,
     )
 
     await db.commit()

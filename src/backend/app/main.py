@@ -7,8 +7,9 @@ from fastapi import FastAPI, Request, status
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi.responses import JSONResponse
 
+from sqlalchemy import text
 from app.core.config import settings
-from app.core.database import init_db
+from app.core.database import async_session_maker, init_db
 from app.core.seed import seed_database
 from app.api.router import api_router
 
@@ -74,8 +75,8 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
-    version="2.0.0",
-    description="API Asíncrona de Neuroaprendizaje Adaptativo con Clasificación ML en RAM y Active Recall - PoliByte 2026",
+    version="3.0.0",
+    description="API Asíncrona de Neuroaprendizaje Adaptativo con Quizzes Personalizados por Actividad y Motor Neurocognitivo - PoliByte 2026",
     lifespan=lifespan
 )
 
@@ -95,12 +96,23 @@ app.include_router(api_router)
 async def health_check(request: Request):
     """Endpoint de verificación de salud para Docker healthcheck y monitoreo."""
     model_ready = getattr(request.app.state, "model", None) is not None
+    db_connected = False
+    try:
+        async with async_session_maker() as db:
+            await db.execute(text("SELECT 1"))
+            db_connected = True
+    except Exception:
+        db_connected = False
+
+    overall_status = "healthy" if db_connected else "degraded"
+    http_status = status.HTTP_200_OK if db_connected else status.HTTP_503_SERVICE_UNAVAILABLE
     return JSONResponse(
-        status_code=status.HTTP_200_OK,
+        status_code=http_status,
         content={
-            "status": "healthy",
+            "status": overall_status,
             "model_loaded_in_ram": model_ready,
-            "version": "2.0.0",
+            "db_connected": db_connected,
+            "version": "3.0.0",
             "timestamp": time.time(),
             "competition": "PoliByte Innovation Challenge 2026"
         }

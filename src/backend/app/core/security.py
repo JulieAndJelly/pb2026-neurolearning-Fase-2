@@ -324,3 +324,181 @@ async def authorize_analytics(
         "activity_id": activity_id,
         "course_id": course_id,
     }
+
+
+def verify_quizzes_sync_signature(
+    activity_id: int,
+    course_id: int,
+    site_id: str,
+    body_sha256: str,
+    timestamp: int,
+    nonce: str,
+    signature: str,
+) -> bool:
+    """
+    Valida la firma HMAC-SHA256 de sincronización de quizzes personalizados (Opción B).
+
+    Canónico:
+        sync_quizzes:activity_id:course_id:site_id:body_sha256:timestamp:nonce
+    """
+    current_time = int(time.time())
+    if abs(current_time - int(timestamp)) > settings.HMAC_WINDOW_SECONDS:
+        return False
+
+    canonical = (
+        f"sync_quizzes:{activity_id}:{course_id}:{site_id}:"
+        f"{body_sha256}:{timestamp}:{nonce}"
+    )
+    computed = hmac.new(
+        _hmac_secret().encode("utf-8"),
+        canonical.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    return _constant_time_compare(computed, signature)
+
+
+def verify_quizzes_status_signature(
+    activity_id: int,
+    course_id: int,
+    site_id: str,
+    timestamp: int,
+    nonce: str,
+    signature: str,
+) -> bool:
+    """
+    Valida la firma HMAC-SHA256 para consultar el estado de sincronización de quizzes.
+
+    Canónico:
+        quizzes_status:activity_id:course_id:site_id:timestamp:nonce
+    """
+    current_time = int(time.time())
+    if abs(current_time - int(timestamp)) > settings.HMAC_WINDOW_SECONDS:
+        return False
+
+    canonical = f"quizzes_status:{activity_id}:{course_id}:{site_id}:{timestamp}:{nonce}"
+    computed = hmac.new(
+        _hmac_secret().encode("utf-8"),
+        canonical.encode("utf-8"),
+        hashlib.sha256,
+    ).hexdigest()
+
+    return _constant_time_compare(computed, signature)
+
+
+async def authorize_quizzes_sync(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """
+    Verifica cabeceras HMAC + integridad SHA-256 del cuerpo + anti-replay persistente
+    para PUT /api/v1/activities/{activity_id}/quizzes/sync.
+    """
+    activity_header = request.headers.get("X-NeuroLearn-Activity")
+    course_header = request.headers.get("X-NeuroLearn-Course")
+    site_header = (request.headers.get("X-NeuroLearn-Site") or "default").strip() or "default"
+    timestamp_header = request.headers.get("X-NeuroLearn-Timestamp")
+    nonce_header = request.headers.get("X-NeuroLearn-Nonce")
+    body_hash_header = request.headers.get("X-NeuroLearn-Body-Sha256")
+    signature_header = request.headers.get("X-NeuroLearn-Signature")
+
+    if not all([activity_header, course_header, timestamp_header, nonce_header, body_hash_header, signature_header]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Cabeceras HMAC de sincronización de quizzes incompletas.",
+            headers={"WWW-Authenticate": "HMAC-SHA256"},
+        )
+
+    try:
+        activity_id = int(activity_header)
+        course_id = int(course_header)
+        timestamp = int(timestamp_header)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cabeceras HMAC con formato inválido.",
+        )
+
+    raw_body = await request.body()
+    computed_body_sha256 = hashlib.sha256(raw_body).hexdigest()
+    if not _constant_time_compare(computed_body_sha256, body_hash_header):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="El hash SHA-256 del cuerpo no coincide con la cabecera firmada.",
+            headers={"WWW-Authenticate": "HMAC-SHA256"},
+        )
+
+    if not verify_quizzes_sync_signature(
+        activity_id=activity_id,
+        course_id=course_id,
+        site_id=site_header,
+        body_sha256=computed_body_sha256,
+        timestamp=timestamp,
+        nonce=nonce_header,
+        signature=signature_header,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Firma HMAC de sincronización de quizzes no válida o expirada.",
+            headers={"WWW-Authenticate": "HMAC-SHA256"},
+        )
+
+    await consume_nonce(db, nonce_header, scope="quizzes_sync")
+    return {
+        "auth_type": "hmac",
+        "activity_id": activity_id,
+        "course_id": course_id,
+        "site_id": site_header,
+    }
+
+
+async def authorize_quizzes_status(
+    request: Request,
+    db: AsyncSession = Depends(get_db),
+) -> Dict[str, Any]:
+    """Verifica firma HMAC server-to-server para GET /api/v1/activities/{id}/quizzes/status."""
+    activity_header = request.headers.get("X-NeuroLearn-Activity")
+    course_header = request.headers.get("X-NeuroLearn-Course")
+    site_header = (request.headers.get("X-NeuroLearn-Site") or "default").strip() or "default"
+    timestamp_header = request.headers.get("X-NeuroLearn-Timestamp")
+    nonce_header = request.headers.get("X-NeuroLearn-Nonce")
+    signature_header = request.headers.get("X-NeuroLearn-Signature")
+
+    if not all([activity_header, course_header, timestamp_header, nonce_header, signature_header]):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Cabeceras HMAC de consulta de quizzes incompletas.",
+            headers={"WWW-Authenticate": "HMAC-SHA256"},
+        )
+
+    try:
+        activity_id = int(activity_header)
+        course_id = int(course_header)
+        timestamp = int(timestamp_header)
+    except (TypeError, ValueError):
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cabeceras HMAC con formato inválido.",
+        )
+
+    if not verify_quizzes_status_signature(
+        activity_id=activity_id,
+        course_id=course_id,
+        site_id=site_header,
+        timestamp=timestamp,
+        nonce=nonce_header,
+        signature=signature_header,
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Firma HMAC de consulta de quizzes no válida o expirada.",
+            headers={"WWW-Authenticate": "HMAC-SHA256"},
+        )
+
+    await consume_nonce(db, nonce_header, scope="quizzes_status")
+    return {
+        "auth_type": "hmac",
+        "activity_id": activity_id,
+        "course_id": course_id,
+        "site_id": site_header,
+    }

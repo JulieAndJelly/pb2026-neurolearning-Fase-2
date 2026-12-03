@@ -7,6 +7,7 @@ class Sesion(Base):
     __tablename__ = "sesiones"
 
     id = Column(Integer, primary_key=True, index=True)
+    site_id = Column(String(64), default="default", nullable=False, index=True)
     moodle_user_id = Column(Integer, nullable=False, index=True)
     moodle_activity_id = Column(Integer, nullable=False, index=True)
     moodle_course_id = Column(Integer, nullable=False)
@@ -26,6 +27,7 @@ class Sesion(Base):
 
     __table_args__ = (
         Index("idx_sesion_moodle", "moodle_activity_id", "moodle_user_id"),
+        Index("idx_sesion_site_activity", "site_id", "moodle_activity_id"),
     )
 
 class Evento(Base):
@@ -63,14 +65,25 @@ class Quiz(Base):
     __tablename__ = "quizzes"
 
     id = Column(Integer, primary_key=True, index=True)
+    site_id = Column(String(64), default="default", nullable=False, index=True)
+    moodle_activity_id = Column(Integer, nullable=True, index=True) # NULL = banco global demo
+    moodle_question_id = Column(Integer, nullable=True, index=True) # ID fuente en mdl_neurolearn_questions
     pregunta = Column(Text, nullable=False)
     opciones_json = Column(Text, nullable=False) # JSON array: ["Opción A", "Opción B", ...]
+    correct_index = Column(Integer, nullable=True) # Índice 0-based en opciones_json
     respuesta_correcta = Column(Text, nullable=False)
     dificultad = Column(String(20), default="Media") # Facil, Media, Dificil
     tema = Column(String(100), default="General")
     explicacion = Column(Text, nullable=True)
+    activo = Column(Boolean, default=True, nullable=False, index=True)
+    updated_at = Column(DateTime, default=datetime.utcnow, nullable=False)
 
     intervenciones = relationship("Intervencion", back_populates="quiz")
+
+    __table_args__ = (
+        Index("idx_quiz_site_activity_activo", "site_id", "moodle_activity_id", "activo"),
+        Index("idx_quiz_site_activity_qid", "site_id", "moodle_activity_id", "moodle_question_id"),
+    )
 
 class Intervencion(Base):
     __tablename__ = "intervenciones"
@@ -80,6 +93,7 @@ class Intervencion(Base):
     quiz_id = Column(Integer, ForeignKey("quizzes.id"), nullable=False, index=True)
     tipo = Column(String(50), default="microquiz", nullable=False)
     fecha = Column(DateTime, default=datetime.utcnow, nullable=False)
+    fecha_respuesta = Column(DateTime, nullable=True) # Instante real en que el estudiante respondió
     estado = Column(String(20), default="pendiente", nullable=False) # pendiente, respondida, ignorada
     respuesta_dada = Column(Text, nullable=True)
     tiempo_respuesta_seg = Column(Float, nullable=True)

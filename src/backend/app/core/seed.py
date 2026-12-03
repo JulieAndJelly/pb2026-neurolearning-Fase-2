@@ -59,15 +59,21 @@ DEFAULT_QUIZZES = [
 ]
 
 async def seed_database():
-    """Siembra idempotente de preguntas de Active Recall en la base de datos de analítica."""
+    """Siembra idempotente de preguntas globales de respaldo (moodle_activity_id IS NULL)."""
     async with async_session_maker() as db:
-        res = await db.execute(select(Quiz))
+        res = await db.execute(select(Quiz).where(Quiz.moodle_activity_id.is_(None)))
         existing = res.scalars().all()
         if not existing:
             for q_data in DEFAULT_QUIZZES:
-                quiz = Quiz(**q_data)
+                quiz = Quiz(
+                    site_id="default",
+                    moodle_activity_id=None,
+                    correct_index=0,
+                    activo=True,
+                    **q_data,
+                )
                 db.add(quiz)
             await db.commit()
-            print(f"[SEED] Se insertaron {len(DEFAULT_QUIZZES)} microquices por defecto con éxito.")
+            print(f"[SEED] Se insertaron {len(DEFAULT_QUIZZES)} microquices globales por defecto con éxito.")
         else:
-            print(f"[SEED] Base de datos ya cuenta con {len(existing)} microquices.")
+            print(f"[SEED] Base de datos ya cuenta con {len(existing)} microquices globales.")
