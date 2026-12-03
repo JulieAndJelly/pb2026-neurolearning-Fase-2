@@ -52,9 +52,12 @@ async def moodle_auth_handshake(
     # Anti-replay persistente: el mismo nonce no puede usarse dos veces.
     await consume_nonce(db, payload.nonce, scope="auth")
 
+    site_id = (payload.site_id or "default").strip() or "default"
+
     # 2. Localizar o crear la sesión de analítica en PostgreSQL
     stmt = select(Sesion).where(
         and_(
+            Sesion.site_id == site_id,
             Sesion.moodle_user_id == payload.user_id,
             Sesion.moodle_activity_id == payload.activity_id,
             Sesion.moodle_course_id == payload.course_id,
@@ -71,6 +74,7 @@ async def moodle_auth_handshake(
 
     if not sesion:
         sesion = Sesion(
+            site_id=site_id,
             moodle_user_id=payload.user_id,
             moodle_activity_id=payload.activity_id,
             moodle_course_id=payload.course_id,

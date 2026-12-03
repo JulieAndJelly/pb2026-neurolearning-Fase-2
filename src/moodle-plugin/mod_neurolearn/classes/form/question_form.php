@@ -47,7 +47,7 @@ class question_form extends \moodleform {
             'cols' => 70,
             'maxlength' => 1000,
         ]);
-        $mform->setType('question_text', PARAM_TEXT);
+        $mform->setType('question_text', PARAM_RAW_TRIMMED);
         $mform->addRule('question_text', null, 'required', null, 'client');
 
         $optionlabels = ['A', 'B', 'C', 'D', 'E', 'F'];
@@ -55,7 +55,7 @@ class question_form extends \moodleform {
             $fieldname = 'option_' . $idx;
             $label = get_string('quiz_field_option', 'mod_neurolearn', $letter);
             $mform->addElement('text', $fieldname, $label, ['size' => 70, 'maxlength' => 500]);
-            $mform->setType($fieldname, PARAM_TEXT);
+            $mform->setType($fieldname, PARAM_RAW_TRIMMED);
             if ($idx < 2) {
                 $mform->addRule($fieldname, null, 'required', null, 'client');
             }
@@ -90,7 +90,7 @@ class question_form extends \moodleform {
             'cols' => 70,
             'maxlength' => 1000,
         ]);
-        $mform->setType('explanation', PARAM_TEXT);
+        $mform->setType('explanation', PARAM_RAW_TRIMMED);
 
         $mform->addElement('advcheckbox', 'active', get_string('quiz_field_active', 'mod_neurolearn'));
         $mform->setDefault('active', 1);

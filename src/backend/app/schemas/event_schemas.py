@@ -31,6 +31,7 @@ class BatchEventPayload(BaseModel):
     allow_repeat_questions: bool = Field(default=False)
     hysteresis_windows: int = Field(default=3, ge=1, le=10)
     modal_open: bool = Field(default=False)
+    is_final_batch: bool = Field(default=False)
     events: List[RawEvent] = Field(default_factory=list)
 
 

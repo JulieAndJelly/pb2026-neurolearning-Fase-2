@@ -208,7 +208,8 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             max_interventions: config.maxInterventions !== undefined ? config.maxInterventions : 4,
             allow_repeat_questions: Boolean(config.allowRepeatQuestions),
             hysteresis_windows: config.hysteresisWindows || 3,
-            modal_open: isModalOpen,
+            modal_open: force ? false : isModalOpen,
+            is_final_batch: Boolean(force),
             events: eventsToSend
         };
 
@@ -235,7 +236,8 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
             const data = await response.json();
 
             // Si el backend detectó baja atención sostenida y retornó un estímulo del Tema X
-            if (data.intervention_triggered && data.quiz_payload && !isModalOpen) {
+            // (nunca abrir un modal nuevo si el estudiante está finalizando la sesión).
+            if (!force && data.intervention_triggered && data.quiz_payload && !isModalOpen) {
                 isModalOpen = true;
                 currentBatchEvents = [];
                 activeRecallModal.show(data.quiz_payload, data.intervention_id, config, function() {
@@ -269,6 +271,14 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
         }
 
         isFinishing = true;
+        // Cerrar cualquier modal pendiente para permitir guardar la sesión sin bloqueos
+        // incluso si el estudiante no completó todos los quices configurados.
+        if (typeof activeRecallModal.close === 'function') {
+            activeRecallModal.close();
+        }
+        isModalOpen = false;
+        graceUntil = 0;
+
         if (timerId) {
             clearInterval(timerId);
             timerId = null;
@@ -281,7 +291,7 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
         }
 
         // 1. Esperar brevemente a que termine un envío en curso y forzar el
-        //    último lote para no perder los eventos previos al cierre.
+        //    último lote para actualizar tiempo_activo_seg y no perder eventos.
         const waitStart = Date.now();
         while (isDispatching && Date.now() - waitStart < 3000) {
             await new Promise(function(resolve) {
@@ -292,17 +302,21 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
         readingFinished = true;
 
         // 2. Consolidar en FastAPI y persistir la nota en Moodle (server-to-server).
+        //    IMPORTANTE: core/ajax devuelve un Array de Promises ([Promise]), por lo que
+        //    debe hacerse `await requests[0]` y NO `const [result] = await Ajax.call(...)`.
         try {
-            const [result] = await Ajax.call([{
+            const requests = Ajax.call([{
                 methodname: 'mod_neurolearn_finalize_session',
                 args: {
                     cmid: config.cmId,
                     sessionid: config.sessionId
                 }
             }]);
+            const result = await requests[0];
 
             if (btnFinish) {
                 if (result && result.success) {
+                    btnFinish.disabled = true;
                     btnFinish.textContent = `✓ Sesión guardada — Nota: ${result.final_grade} / ${result.grademax}`;
                     btnFinish.classList.remove('btn-success', 'btn-danger');
                     btnFinish.classList.add('btn-secondary');
@@ -326,7 +340,7 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
                     strong.textContent = '🎉 Sesión completada: ';
                     alert.appendChild(strong);
                     alert.appendChild(document.createTextNode(
-                        'Tus métricas de concentración y respuestas fueron guardadas en Moodle.'
+                        `Tus métricas y nota (${result.final_grade} / ${result.grademax}) fueron guardadas en Moodle.`
                     ));
                 } else {
                     alert.className = 'alert alert-danger border shadow-sm py-2 px-3 mb-3';
@@ -355,8 +369,8 @@ define(['mod_neurolearn/active_recall_modal', 'core/ajax'], function(activeRecal
                 const strong = document.createElement('strong');
                 strong.textContent = 'ℹ Aviso: ';
                 alert.appendChild(strong);
-                const msg = (error && error.message)
-                    ? error.message
+                const msg = (error && (error.message || error.error))
+                    ? (error.message || error.error)
                     : 'No se pudo completar la sesión aún. Continúa leyendo e inténtalo nuevamente.';
                 alert.appendChild(document.createTextNode(msg));
                 banner.appendChild(alert);

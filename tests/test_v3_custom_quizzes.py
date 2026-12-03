@@ -702,8 +702,154 @@ async def run_suite_in_memory():
             assert r_fin.json()["grademax"] == 20.0
             print(f" [OK] Finalización escala /20: {r_fin.json()}")
 
+            # ------------------------------------------------------------------
+            # PI-10: Finalizar sesión SIN terminar todos los quizzes configurados
+            #        (0 quizzes, quiz pendiente -> ignorada, is_final_batch e idempotencia)
+            # ------------------------------------------------------------------
             print("\n" + "=" * 72)
-            print("¡SUITE COMPLETA v3 (PI-04 a PI-09) APROBADA AL 100%!")
+            print("PI-10: Finalizar con 0 quizzes, con quiz pendiente y reintento idempotente")
+            print("=" * 72)
+            # 10a. Estudiante termina sesión con 0 quizzes respondidos aunque max_interventions=4
+            tok_0, sid_0 = await auth_student(client, user_id=80, activity_id=act_y, course_id=course_id)
+            hdr_0 = {"Authorization": f"Bearer {tok_0}"}
+            r_hi = await client.post(
+                "/api/v1/events/batch",
+                headers=hdr_0,
+                json={
+                    "session_id": sid_0,
+                    "user_id": 80,
+                    "activity_id": act_y,
+                    "course_id": course_id,
+                    "site_id": "espoch-grado",
+                    "tiempo_permanencia_sec": 65.0,
+                    "min_reading_time_sec": 60.0,
+                    "attention_threshold": 0.40,
+                    "quiz_source_mode": "custom_only",
+                    "max_interventions": 4,
+                    "events": high_attention_events(),
+                },
+            )
+            assert r_hi.status_code == 200 and r_hi.json()["intervention_triggered"] is False
+
+            # Lote final vacío (is_final_batch=True) no debe disparar modal ni dañar score
+            r_fin_b = await client.post(
+                "/api/v1/events/batch",
+                headers=hdr_0,
+                json={
+                    "session_id": sid_0,
+                    "user_id": 80,
+                    "activity_id": act_y,
+                    "course_id": course_id,
+                    "site_id": "espoch-grado",
+                    "tiempo_permanencia_sec": 70.0,
+                    "min_reading_time_sec": 60.0,
+                    "is_final_batch": True,
+                    "events": [],
+                },
+            )
+            assert r_fin_b.status_code == 200 and r_fin_b.json()["intervention_triggered"] is False
+
+            ts0, n0 = int(time.time()), uuid.uuid4().hex
+            r_f0 = await client.post(
+                f"/api/v1/sessions/{sid_0}/finalize",
+                json={
+                    "user_id": 80,
+                    "activity_id": act_y,
+                    "course_id": course_id,
+                    "min_reading_time": 0,
+                    "grade_max": 10.0,
+                    "timestamp": ts0,
+                    "nonce": n0,
+                    "signature": sign_hmac(f"finalize:{sid_0}:80:{act_y}:{course_id}:0:{format_grade(10.0)}:{ts0}:{n0}"),
+                },
+            )
+            assert r_f0.status_code == 200 and r_f0.json()["completed"] is True
+            assert r_f0.json()["quizzes_answered"] == 0 and r_f0.json()["final_grade"] > 5.0
+            print(f" [OK] PI-10a (0 de 4 quizzes): nota={r_f0.json()['final_grade']}/10.0")
+
+            # Reintento idempotente tras completada (lote final + finalize) -> 200 OK sin 409
+            r_fin_b2 = await client.post(
+                "/api/v1/events/batch",
+                headers=hdr_0,
+                json={
+                    "session_id": sid_0,
+                    "user_id": 80,
+                    "activity_id": act_y,
+                    "course_id": course_id,
+                    "site_id": "espoch-grado",
+                    "tiempo_permanencia_sec": 72.0,
+                    "is_final_batch": True,
+                    "events": [],
+                },
+            )
+            assert r_fin_b2.status_code == 200, f"Lote final idempotente falló: {r_fin_b2.status_code}"
+
+            ts0b, n0b = int(time.time()), uuid.uuid4().hex
+            r_f0b = await client.post(
+                f"/api/v1/sessions/{sid_0}/finalize",
+                json={
+                    "user_id": 80,
+                    "activity_id": act_y,
+                    "course_id": course_id,
+                    "min_reading_time": 0,
+                    "grade_max": 10.0,
+                    "timestamp": ts0b,
+                    "nonce": n0b,
+                    "signature": sign_hmac(f"finalize:{sid_0}:80:{act_y}:{course_id}:0:{format_grade(10.0)}:{ts0b}:{n0b}"),
+                },
+            )
+            assert r_f0b.status_code == 200 and r_f0b.json()["completed"] is True
+            print(" [OK] PI-10b: Reintento idempotente de cierre verificado (200 OK sin 409).")
+
+            # 10c. Estudiante con quiz PENDIENTE sin responder decide finalizar -> pasa a 'ignorada'
+            tok_p, sid_p = await auth_student(client, user_id=81, activity_id=act_y, course_id=course_id)
+            hdr_p = {"Authorization": f"Bearer {tok_p}"}
+            for step_i in range(3):
+                r_lp = await client.post(
+                    "/api/v1/events/batch",
+                    headers=hdr_p,
+                    json={
+                        "session_id": sid_p,
+                        "user_id": 81,
+                        "activity_id": act_y,
+                        "course_id": course_id,
+                        "site_id": "espoch-grado",
+                        "tiempo_permanencia_sec": 60.0 + step_i * 5.0,
+                        "min_reading_time_sec": 60.0,
+                        "attention_threshold": 0.40,
+                        "quiz_source_mode": "custom_only",
+                        "max_interventions": 4,
+                        "hysteresis_windows": 3,
+                        "events": low_attention_events(),
+                    },
+                )
+                assert r_lp.status_code == 200
+            assert r_lp.json()["intervention_triggered"] is True
+            pending_id = r_lp.json()["intervention_id"]
+
+            # Sin responder pending_id, el estudiante finaliza la sesión:
+            tsp, np_val = int(time.time()), uuid.uuid4().hex
+            r_fp = await client.post(
+                f"/api/v1/sessions/{sid_p}/finalize",
+                json={
+                    "user_id": 81,
+                    "activity_id": act_y,
+                    "course_id": course_id,
+                    "min_reading_time": 0,
+                    "grade_max": 100.0,
+                    "timestamp": tsp,
+                    "nonce": np_val,
+                    "signature": sign_hmac(f"finalize:{sid_p}:81:{act_y}:{course_id}:0:{format_grade(100.0)}:{tsp}:{np_val}"),
+                },
+            )
+            assert r_fp.status_code == 200 and r_fp.json()["completed"] is True
+            async with async_session_maker() as db:
+                inv_p = await db.get(Intervencion, pending_id)
+                assert inv_p.estado == "ignorada", f"Esperaba estado 'ignorada', obtuvo {inv_p.estado}"
+            print(f" [OK] PI-10c: Quiz pendiente pasó a 'ignorada' y sesión guardada: {r_fp.json()['final_grade']}/100")
+
+            print("\n" + "=" * 72)
+            print("¡SUITE COMPLETA v3 (PI-04 a PI-10) APROBADA AL 100%!")
             print("=" * 72)
 
 

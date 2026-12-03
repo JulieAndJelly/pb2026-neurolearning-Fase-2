@@ -262,18 +262,21 @@ class NeurocognitiveEngine:
 
         now = datetime.utcnow()
 
-        wall_elapsed = max(0.0, (now - session.fecha_inicio).total_seconds())
-        active_sec = min(float(session.tiempo_activo_seg or 0.0), wall_elapsed + 5.0)
-        if active_sec < float(min_reading_time_sec or 0.0):
-            return {
-                "completed": False,
-                "attention_average": 0.0,
-                "quizzes_answered": 0,
-                "quizzes_correct": 0,
-                "final_grade": 0.0,
-                "grademax": float(grade_max),
-                "message": "Tiempo mínimo de lectura no alcanzado.",
-            }
+        # Si la sesión ya fue completada previamente, responder de forma idempotente
+        # sin rechazar reintentos del cliente.
+        if session.estado != "completada":
+            wall_elapsed = max(0.0, (now - session.fecha_inicio).total_seconds())
+            active_sec = min(float(session.tiempo_activo_seg or 0.0), wall_elapsed + 5.0)
+            if active_sec < float(min_reading_time_sec or 0.0):
+                return {
+                    "completed": False,
+                    "attention_average": 0.0,
+                    "quizzes_answered": 0,
+                    "quizzes_correct": 0,
+                    "final_grade": 0.0,
+                    "grademax": float(grade_max),
+                    "message": "Tiempo mínimo de lectura no alcanzado.",
+                }
 
         scores_res = await db.execute(
             select(AttentionScore.score).where(AttentionScore.sesion_id == session_id)
@@ -285,6 +288,16 @@ class NeurocognitiveEngine:
             select(Intervencion).where(Intervencion.sesion_id == session_id)
         )
         interventions = interventions_res.scalars().all()
+
+        # Nunca exigir completar todos los quizzes configurados: cualquier quiz
+        # pendiente al momento de cerrar la sesión pasa a 'ignorada' para permitir
+        # guardar y salir limpiamente con los quizzes ya respondidos (0, 1 o N).
+        dirty_pending = False
+        for item in interventions:
+            if item.estado == "pendiente":
+                item.estado = "ignorada"
+                dirty_pending = True
+
         answered = [item for item in interventions if item.estado == "respondida"]
         correct = [item for item in answered if item.es_correcta]
 
@@ -304,9 +317,10 @@ class NeurocognitiveEngine:
 
         final_grade = round(max(0.0, min(float(grade_max), final_grade)), 2)
 
-        if session.estado != "completada":
+        if session.estado != "completada" or dirty_pending:
             session.estado = "completada"
-            session.fecha_fin = now
+            if session.fecha_fin is None:
+                session.fecha_fin = now
             await db.commit()
 
         return {

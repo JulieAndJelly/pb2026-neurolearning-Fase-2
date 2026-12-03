@@ -5,6 +5,7 @@ class MoodleAuthRequest(BaseModel):
     user_id: int = Field(..., description="ID del usuario en Moodle")
     activity_id: int = Field(..., description="ID de la instancia de actividad mod_neurolearn")
     course_id: int = Field(..., description="ID del curso de Moodle")
+    site_id: str = Field(default="default", max_length=64, description="Identificador de sitio/campus Moodle")
     role: str = Field(default="student", description="Rol del usuario ('student' o 'teacher')")
     timestamp: int = Field(..., description="Timestamp UNIX en segundos")
     nonce: str = Field(..., description="Cadena aleatoria anti-repetición")

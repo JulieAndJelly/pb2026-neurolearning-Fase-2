@@ -302,7 +302,7 @@ function neurolearn_save_student_grade($neurolearn_id, $userid, $attention_avg, 
     global $DB;
 
     $neurolearn = $DB->get_record('neurolearn', ['id' => $neurolearn_id], '*', MUST_EXIST);
-    $grademax = isset($neurolearn->grade) ? (float) $neurolearn->grade : 100.0;
+    $grademax = (isset($neurolearn->grade) && (float) $neurolearn->grade > 0) ? (float) $neurolearn->grade : 100.0;
     $final_grade = max(0.0, min($grademax, (float) $final_grade));
 
     $existing = $DB->get_record('neurolearn_grades', [
@@ -435,7 +435,7 @@ function neurolearn_get_completion_state($course, $cm, $userid, $type) {
  */
 function neurolearn_mark_completion($course, $cm, $userid) {
     $completion = new completion_info($course);
-    if ($completion->is_enabled($cm)) {
+    if ($completion->is_enabled($cm) == COMPLETION_TRACKING_AUTOMATIC) {
         $completion->update_state($cm, COMPLETION_COMPLETE, $userid);
     }
 }

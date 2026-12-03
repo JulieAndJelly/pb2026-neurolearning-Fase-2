@@ -72,6 +72,11 @@ define([], function() {
 
     return {
         /**
+         * Cierra el modal activo si existe (p. ej. cuando el alumno finaliza la sesión).
+         */
+        close: closeModal,
+
+        /**
          * Despliega el microquiz de Active Recall sobre la interfaz.
          *
          * @param {object} quiz Datos de la pregunta (id, pregunta, opciones, dificultad, tema)

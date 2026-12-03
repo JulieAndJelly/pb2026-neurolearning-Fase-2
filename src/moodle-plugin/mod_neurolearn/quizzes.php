@@ -56,7 +56,8 @@ if ($action === 'sync') {
     if (!empty($sync['success'])) {
         redirect($baseurl, get_string('quiz_sync_success', 'mod_neurolearn'), null, \core\output\notification::NOTIFY_SUCCESS);
     } else {
-        redirect($baseurl, get_string('quiz_sync_pending_notice', 'mod_neurolearn'), null, \core\output\notification::NOTIFY_WARNING);
+        $detail = !empty($sync['error']) ? ' (' . s(mb_substr((string) $sync['error'], 0, 140)) . ')' : '';
+        redirect($baseurl, get_string('quiz_sync_pending_notice', 'mod_neurolearn') . $detail, null, \core\output\notification::NOTIFY_WARNING);
     }
 }
 
@@ -135,7 +136,7 @@ $PAGE->requires->css(new moodle_url('/mod/neurolearn/styles.css'));
 
 $qform = null;
 if ($action === 'add' || $action === 'edit' || $action === 'save') {
-    $qform = new \mod_neurolearn\form\question_form(null, [
+    $qform = new \mod_neurolearn\form\question_form($baseurl, [
         'cmid' => $cm->id,
         'questionid' => $questionid,
         'defaulttopic' => $neurolearn->name,
@@ -209,15 +210,15 @@ $importform = null;
 $importpreview = null;
 $importmode = 'append';
 if ($action === 'import') {
-    $importform = new \mod_neurolearn\form\import_form(null, ['cmid' => $cm->id]);
+    $importform = new \mod_neurolearn\form\import_form($baseurl, ['cmid' => $cm->id]);
     if ($importform->is_cancelled()) {
         redirect($baseurl);
     }
     if ($impdata = $importform->get_data()) {
-        $raw = $importform->get_file_content('quizfile');
-        $filename = $importform->get_new_filename('quizfile');
+        $raw = (string) $importform->get_file_content('quizfile');
+        $filename = (string) $importform->get_new_filename('quizfile');
         $importmode = ($impdata->importmode === 'replace') ? 'replace' : 'append';
-        $importpreview = \mod_neurolearn\quiz_importer::parse($raw, $impdata->format, $neurolearn->name, (string) $filename);
+        $importpreview = \mod_neurolearn\quiz_importer::parse($raw, $impdata->format, $neurolearn->name, $filename);
     }
 }
 
@@ -243,12 +244,16 @@ foreach ($questions as $q) {
 $remotestatus = \mod_neurolearn\api_client::get_activity_quizzes_status($neurolearn->id, $course->id);
 $syncpending = !empty($neurolearn->quizzes_sync_pending);
 
-$statusclass = $syncpending ? 'alert-warning' : 'alert-light border';
-$statustext = $syncpending
-    ? '⚠ ' . get_string('quiz_sync_status_pending', 'mod_neurolearn')
-    : '✓ ' . get_string('quiz_sync_status_ok', 'mod_neurolearn');
-if ($remotestatus !== null) {
-    $statustext .= ' • ' . get_string('quiz_remote_active_count', 'mod_neurolearn', (int) ($remotestatus['active_custom_count'] ?? 0));
+if ($syncpending) {
+    $statusclass = 'alert-warning';
+    $statustext = '⚠ ' . get_string('quiz_sync_status_pending', 'mod_neurolearn');
+} else if ($remotestatus === null) {
+    $statusclass = 'alert-warning';
+    $statustext = '⚠ ' . get_string('quiz_sync_status_unreachable', 'mod_neurolearn');
+} else {
+    $statusclass = 'alert-light border';
+    $statustext = '✓ ' . get_string('quiz_sync_status_ok', 'mod_neurolearn')
+        . ' • ' . get_string('quiz_remote_active_count', 'mod_neurolearn', (int) ($remotestatus['active_custom_count'] ?? 0));
 }
 
 echo html_writer::start_div("alert {$statusclass} d-flex flex-wrap justify-content-between align-items-center mb-4 py-2 px-3");

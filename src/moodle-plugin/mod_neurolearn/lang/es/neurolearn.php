@@ -158,6 +158,7 @@ $string['quiz_empty_bank'] = 'Todavía no hay preguntas personalizadas en esta a
 
 $string['quiz_sync_status_ok'] = 'Banco sincronizado con el motor NeuroLearn';
 $string['quiz_sync_status_pending'] = 'Sincronización pendiente con FastAPI (los cambios están a salvo en Moodle y se reintentarán automáticamente)';
+$string['quiz_sync_status_unreachable'] = 'No se pudo verificar conexión con FastAPI (revise URL interna y clave HMAC; los datos siguen a salvo en Moodle)';
 $string['quiz_remote_active_count'] = 'Motor IA: {$a} activas';
 $string['quiz_local_count'] = 'Moodle: {$a} activas';
 $string['quiz_sync_now'] = 'Sincronizar ahora';

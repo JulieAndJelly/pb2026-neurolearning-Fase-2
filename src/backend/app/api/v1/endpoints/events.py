@@ -63,6 +63,19 @@ async def ingest_batch_events(
         )
 
     if session.estado != "activa":
+        if payload.is_final_batch and session.estado == "completada":
+            # Idempotencia al reintentar el cierre de una sesión ya completada.
+            return BatchResponse(
+                session_id=payload.session_id,
+                attention_level="Media",
+                attention_score=0.55,
+                probabilities={"Alta": 0.0, "Media": 1.0, "Baja": 0.0},
+                intervention_triggered=False,
+                intervention_id=None,
+                quiz_payload=None,
+                inference_time_ms=0.0,
+                message="La sesión ya se encontraba finalizada.",
+            )
         raise HTTPException(
             status_code=status.HTTP_409_CONFLICT,
             detail="La sesión ya fue finalizada y no acepta más telemetría.",
@@ -131,9 +144,27 @@ async def ingest_batch_events(
 
     t_inference = (time.perf_counter() - t_start) * 1000.0
 
-    # 6. Persistencia del AttentionScore (omitida si el modal estaba abierto para
-    #    no penalizar al estudiante mientras lee y responde la pregunta).
-    if not payload.modal_open:
+    # 6. Persistencia del AttentionScore:
+    # - Se omite si el modal estaba abierto para no penalizar al estudiante mientras responde.
+    # - En el lote final (is_final_batch=True) sin eventos nuevos, no insertar un score
+    #   artificial de inactividad si la sesión ya tiene registros previos.
+    should_persist_score = not payload.modal_open
+    if payload.is_final_batch and not payload.events:
+        existing_score = (
+            await db.execute(
+                select(AttentionScore.id)
+                .where(AttentionScore.sesion_id == payload.session_id)
+                .limit(1)
+            )
+        ).scalar_one_or_none()
+        if existing_score is not None:
+            should_persist_score = False
+        else:
+            # Si fue el único lote de la sesión y no hubo eventos, evitar castigar con 0%.
+            attention_level = "Media"
+            attention_score = 0.70
+
+    if should_persist_score:
         score_record = AttentionScore(
             sesion_id=payload.session_id,
             score=attention_score,
@@ -144,25 +175,32 @@ async def ingest_batch_events(
         db.add(score_record)
         await db.flush()
 
-    # 7. Evaluación de activación de Active Recall con banco por actividad (Opción B)
-    #    y parámetros neurocognitivos configurados en Moodle.
-    trigger, intervention_id, quiz_payload, reason = await NeurocognitiveEngine.evaluate_intervention_trigger(
-        session_id=payload.session_id,
-        attention_level=attention_level,
-        attention_score=attention_score,
-        db=db,
-        attention_threshold=payload.attention_threshold,
-        elapsed_sec=payload.tiempo_permanencia_sec,
-        min_reading_time_sec=payload.min_reading_time_sec,
-        activity_id=payload.activity_id,
-        site_id=payload.site_id,
-        quiz_source_mode=payload.quiz_source_mode,
-        cooldown_seconds=payload.cooldown_seconds,
-        max_interventions=payload.max_interventions,
-        allow_repeat_questions=payload.allow_repeat_questions,
-        hysteresis_windows=payload.hysteresis_windows,
-        modal_open=payload.modal_open,
-    )
+    # 7. Evaluación de activación de Active Recall (nunca disparar al finalizar sesión).
+    if payload.is_final_batch:
+        trigger, intervention_id, quiz_payload, reason = (
+            False,
+            None,
+            None,
+            "Lote final de cierre procesado correctamente.",
+        )
+    else:
+        trigger, intervention_id, quiz_payload, reason = await NeurocognitiveEngine.evaluate_intervention_trigger(
+            session_id=payload.session_id,
+            attention_level=attention_level,
+            attention_score=attention_score,
+            db=db,
+            attention_threshold=payload.attention_threshold,
+            elapsed_sec=payload.tiempo_permanencia_sec,
+            min_reading_time_sec=payload.min_reading_time_sec,
+            activity_id=payload.activity_id,
+            site_id=payload.site_id,
+            quiz_source_mode=payload.quiz_source_mode,
+            cooldown_seconds=payload.cooldown_seconds,
+            max_interventions=payload.max_interventions,
+            allow_repeat_questions=payload.allow_repeat_questions,
+            hysteresis_windows=payload.hysteresis_windows,
+            modal_open=payload.modal_open,
+        )
 
     await db.commit()
 

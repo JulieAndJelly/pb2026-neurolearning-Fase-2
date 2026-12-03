@@ -144,6 +144,7 @@ class api_client {
             'user_id' => (int) $userid,
             'activity_id' => (int) $activityid,
             'course_id' => (int) $courseid,
+            'site_id' => self::get_site_id(),
             'role' => $role,
             'timestamp' => $timestamp,
             'nonce' => $nonce,
@@ -241,6 +242,12 @@ class api_client {
         curl_close($ch);
 
         if ($curl_error || $http_code !== 200 || !$response) {
+            if (function_exists('debugging')) {
+                debugging(
+                    '[mod_neurolearn] finalize_session failed: HTTP ' . $http_code . ' ' . ($curl_error ?: (string) $response),
+                    DEBUG_DEVELOPER
+                );
+            }
             return null;
         }
 
