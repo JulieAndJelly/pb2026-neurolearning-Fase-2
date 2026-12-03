@@ -1,8 +1,8 @@
 ================================================================================
 NEUROLEARN v3 — PROBLEMAS DE IMPLEMENTACIÓN EN UNIVERSIDAD (ESPOCH / MOODLE)
-ESCALABILIDAD, COMPATIBILIDAD, RIESGOS DE OPCIÓN B Y ROADMAP DE MEJORAS
+ESCALABILIDAD, COMPATIBILIDAD, RIESGOS DE v3 Y ROADMAP DE MEJORAS
 ================================================================================
-Base auditada: commit fef6982 (v2.1) + diseño v3 Opción B (Moodle DB + Sync HMAC
+Base auditada: commit fef6982 (v2.1) + diseño v3 (Moodle DB + Sync HMAC
                + Backup/Restore `.mbz`)
 Contexto     : Moodle institucional universitario (ej. ESPOCH: ~15-20k alumnos,
                picos de 500-2.000+ concurrentes, DTIC, múltiples sedes/facultades)
@@ -39,9 +39,9 @@ Contexto     : Moodle institucional universitario (ej. ESPOCH: ~15-20k alumnos,
   lectura), dificultando su uso en carreras técnicas con diagramas y guías PDF.
 
 
-2. PROBLEMAS ESPECÍFICOS QUE INTRODUCE LA OPCIÓN B (MOODLE DB + SYNC + BACKUPS)
+2. PROBLEMAS ESPECÍFICOS QUE INTRODUCE LA v3 (MOODLE DB + SYNC + BACKUPS)
 --------------------------------------------------------------------------------
-Elegir la Opción B (guardar preguntas en `mdl_neurolearn_questions` + backup/
+La versión 3 (guardar preguntas en `mdl_neurolearn_questions` + backup/
 restore `.mbz` + sync HMAC a FastAPI) resuelve la pérdida de preguntas y habilita
 respaldos institucionales, pero introduce 6 riesgos concretos en universidad:
 
