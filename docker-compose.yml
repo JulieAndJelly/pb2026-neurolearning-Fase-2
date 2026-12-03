@@ -45,6 +45,7 @@ services:
       - MOODLE_SITE_NAME=${MOODLE_SITE_NAME:-NeuroLearn Platform}
       - MOODLE_HOST=${MOODLE_HOST:-localhost:8090}
       - NEUROLEARN_API_INTERNAL_URL=http://neurolearn_api:8000
+      - NEUROLEARN_SITE_ID=${NEUROLEARN_SITE_ID:-default}
       # Secreto compartido con FastAPI. api_client.php lo lee del entorno,
       # de modo que no hace falta copiarlo manualmente en la administración.
       - MOODLE_NEUROLEARN_SECRET_KEY=${MOODLE_NEUROLEARN_SECRET_KEY:?Defina MOODLE_NEUROLEARN_SECRET_KEY en .env}
@@ -55,6 +56,7 @@ services:
       - 'MOODLE_PLUGINS=[{"component":"mod_neurolearn","url":"file:///opt/neurolearn/mod_neurolearn.zip"}]'
     volumes:
       - moodle_data:/bitnami/moodle
+      - moodle_moodledata:/bitnami/moodledata
       - ./mod_neurolearn.zip:/opt/neurolearn/mod_neurolearn.zip:ro
       - ./scripts:/opt/neurolearn-scripts:ro
     depends_on:
@@ -133,6 +135,8 @@ volumes:
   moodle_db_data:
     driver: local
   moodle_data:
+    driver: local
+  moodle_moodledata:
     driver: local
   neurolearn_db_data:
     driver: local
